@@ -207,7 +207,7 @@ $('opt-wrap').onchange = () => { state.wrap = $('opt-wrap').checked; storage.set
 $('opt-space').onchange = () => { state.ignoreSpace = $('opt-space').checked; reloadPatches(); };
 $('opt-fold').onclick = () => foldAll(true);
 $('opt-unfold').onclick = () => foldAll(false);
-$('opt-unsee').onclick = () => { for (const [path, entry] of entries) if (entry.seen) setSeen(path, false); };
+$('opt-unsee').onclick = () => setSeenAll([...entries.values()].filter(entry => entry.seen), false);
 $('opt-keys').onclick = showKeys;
 addEventListener('click', event => { if ($('options').open && (!event.target.closest('#options') || event.target.closest('#options button'))) $('options').open = false; });
 $('palette-q').oninput = () => { palette.at = 0; renderPalette(); };

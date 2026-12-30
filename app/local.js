@@ -1,11 +1,19 @@
 // Stands in for the Claude desktop capability: git, gh, the folder picker and opening files go through server.py on this computer.
 (() => {
-  const info = JSON.parse(document.querySelector('meta[name=redline]').content);
+  // server.py opens the page with its key after the #. The key stays in this browser, and other accounts on this computer do not have it.
+  const takeKey = () => {
+    const given = /^#key=([\w-]+)$/.exec(location.hash)?.[1];
+    if (given) { localStorage.setItem('key', given); history.replaceState(null, '', location.pathname); }
+    return given;
+  };
+  takeKey();
+  addEventListener('hashchange', () => { if (takeKey()) location.reload(); }); // the address was opened in this same tab
+  const key = localStorage.getItem('key') || '';
   const post = async (path, body, signal) => {
     let response;
-    try { response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RedLine': info.token }, body: JSON.stringify(body), signal }); }
+    try { response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RedLine': key }, body: JSON.stringify(body), signal }); }
     catch (error) { if (error.name === 'AbortError') throw error; throw new Error('RedLine is not running. Start it again, then reload this page.'); }
-    if (response.status === 403) throw new Error('RedLine was restarted. Reload this page.');
+    if (response.status === 403) throw new Error('This browser is not connected to RedLine yet. Start RedLine.command again: it opens a page that is.');
     if (!response.ok) throw new Error(await response.text());
     return response;
   };
@@ -33,13 +41,14 @@
     return { stdout: { on: on('out') }, stderr: { on: on('err') }, on: on(''), kill: async () => abort.abort() };
   }
 
+  const info = async () => (await post('/api/info', {})).json();
   const desktop = {
     childProcess: { spawn, exec: async () => (await post('/api/pick', {})).json() }, // exec is only used for the folder picker
     shell: { openPath: path => post('/api/open', { path }), showItemInFolder: path => post('/api/open', { path, reveal: true }) },
-    os: { homedir: async () => info.home, platform: async () => info.platform },
+    os: { homedir: async () => (await info()).home, platform: async () => (await info()).platform },
     app: { dock: { setIcon: async url => { document.head.append(Object.assign(document.createElement('link'), { rel: 'icon', href: url })); } } },
     window: { setOptions: async () => ({ applied: 'never' }) },
     permissions: { state: async () => 'granted', manage: async () => {} },
   };
-  window.claude = { use: async name => name === 'desktop' ? desktop : null };
+  window.claude = { use: async name => name === 'desktop' && await info() ? desktop : null };
 })();

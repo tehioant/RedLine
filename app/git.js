@@ -5,10 +5,11 @@ const WORKTREE = 'Working tree';
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const LOG_FORMAT = '--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s';
 
-// External diff drivers, text converters and the fsmonitor hook are off so that opening a repository runs none of its programs.
+// External diff drivers, text converters and the fsmonitor hook are off, and git does not look inside submodules, so that reading a
+// repository runs none of its programs. Its content filters can only be turned off per repository: server.py does that.
 const GIT_OPTIONS = ['--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'log.showSignature=false', '-c', 'color.ui=false', '-c', 'diff.suppressBlankEmpty=false'];
 const MAX_FILES = 1500; // files of one comparison that are shown
-const DIFF_OPTIONS = ['--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '-M'];
+const DIFF_OPTIONS = ['--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--ignore-submodules=dirty', '-M'];
 
 function limiter(max) {
   let running = 0;
@@ -186,7 +187,7 @@ function gitRepository(desktop, folder) {
       root = (await run(['rev-parse', '--show-toplevel'])).trim();
       const [branch, remoteHead, status] = await Promise.all([
         tryRun(['symbolic-ref', '-q', '--short', 'HEAD']), tryRun(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']),
-        run(['status', '--porcelain', '-z']),
+        run(['status', '--porcelain', '-z', '--ignore-submodules=dirty']),
       ]);
       return { branch: branch.trim() || 'HEAD', remoteHead: remoteHead.trim(), dirty: status.length > 0 };
     },
