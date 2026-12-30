@@ -12,3 +12,7 @@ The server accepts connections from this computer only. The page can run a fixed
 Pull requests need GitHub's command line tool: `brew install gh`, then `gh auth login`. RedLine only asks it for the list of open ones.
 Files that would run when opened, such as scripts, are shown in Finder instead.
 The page loads nothing from the internet. The network is used for three things: **Fetch**, the list of pull requests, and opening a pull request that is not on this Mac yet.
+
+## Tests
+
+`npm install`, `npx playwright install chromium`, then `npm test`. They need Node 22+, Python 3.9+ and git, and only touch repositories they make in a temporary folder.

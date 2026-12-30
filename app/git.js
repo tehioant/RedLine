@@ -7,6 +7,7 @@ const LOG_FORMAT = '--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s';
 
 // External diff drivers, text converters and the fsmonitor hook are off so that opening a repository runs none of its programs.
 const GIT_OPTIONS = ['--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'log.showSignature=false', '-c', 'color.ui=false'];
+const MAX_FILES = 1500; // files of one comparison that are shown
 const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '-M'];
 
 function limiter(max) {
@@ -40,14 +41,17 @@ function parseNumstat(text) {
   return files;
 }
 
-function parseNameStatus(text) {
-  const tokens = text.split('\0'), status = new Map();
+// What git diff --raw says of each file: its status, and an id made of the mode and content of both sides.
+// Git leaves the new content out for a file that is only on disk: that one is marked unread.
+function parseRaw(text) {
+  const tokens = text.split('\0'), files = new Map();
   for (let i = 0; i + 1 < tokens.length;) {
-    const code = tokens[i++][0];
-    if (code === 'R' || code === 'C') i++;
-    status.set(tokens[i++], code);
+    const [oldMode, newMode, oldHash, newHash, code] = tokens[i++].slice(1).split(' ');
+    if (code[0] === 'R' || code[0] === 'C') i++;
+    const known = /[^0]/.test(newHash) || !/[^0]/.test(newMode) || newMode === '160000';
+    files.set(tokens[i++], { status: code[0], link: newMode === '120000', unread: !known, id: `${oldMode} ${oldHash} ${newMode} ${known ? newHash : ''}` });
   }
-  return status;
+  return files;
 }
 
 function parsePatch(text) {
@@ -114,17 +118,37 @@ function gitRepository(desktop, folder) {
 
   const tryRun = async (args, fallback = '') => run(args).catch(error => { if (error.code === undefined) throw error; return fallback; });
   const hashOf = async rev => (await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`])).trim();
-  const resolve = async rev => (rev !== 'HEAD' && await hashOf(`refs/heads/${rev}`).catch(() => '')) || hashOf(rev); // git itself would take a tag before a branch
+  const resolve = async rev => (rev !== 'HEAD' && await hashOf(`refs/heads/${rev}`).catch(() => '')) // git itself would take a tag before a branch
+    || hashOf(rev).catch(error => { throw error.code === undefined ? error : new Error(`“${rev}” is not a branch, tag or commit in this repository.`); });
   const commitsBetween = async (from, to) => parseCommits(await run(['log', '-n', '1000', LOG_FORMAT, to, `^${from}`, '--']));
+
+  // The content of files on disk, as the hashes git would give them. A link, or a file that cannot be read, has none.
+  async function contentOf(paths) {
+    const hashes = new Map();
+    const read = async part => {
+      const lines = (await run(['hash-object', '--', ...part])).split('\n');
+      part.forEach((path, i) => hashes.set(path, lines[i]));
+    };
+    for (let i = 0; i < paths.length; i += 200) {
+      const part = paths.slice(i, i + 200);
+      await read(part).catch(() => Promise.all(part.map(path => read([path]).catch(() => {})))); // one file that cannot be read stops the others
+    }
+    return hashes;
+  }
+  // The status and id of every file that differs between two sides. Without a second side, that is the working tree.
+  async function changes(sides) {
+    const files = parseRaw(await run(['diff', ...DIFF_OPTIONS, '--raw', '--no-abbrev', '-z', ...sides, '--']));
+    const unread = [...files].filter(([, file]) => file.unread), hashes = await contentOf(unread.filter(([, file]) => !file.link).map(([path]) => path));
+    // For a link, hash-object would read the file it points to. A patch names the content of the link itself.
+    await Promise.all(unread.map(async ([path, file]) => { file.id += hashes.get(path) ?? contentInPatch(await tryRun(['diff', ...DIFF_OPTIONS, '--full-index', ...sides, '--', path])); }));
+    return files;
+  }
+  const contentInPatch = text => /^index [0-9a-f]+\.\.([0-9a-f]+)/m.exec(text)?.[1] ?? '';
 
   async function changedFiles(from, to) {
     const sides = to ? [from, to] : [from];
-    const [numstat, names] = await Promise.all([
-      run(['diff', ...DIFF_OPTIONS, '--numstat', '-z', ...sides, '--']),
-      run(['diff', ...DIFF_OPTIONS, '--name-status', '-z', ...sides, '--']),
-    ]);
-    const status = parseNameStatus(names);
-    const files = parseNumstat(numstat).map(file => ({ ...file, status: status.get(file.path) || 'M' }));
+    const [numstat, known] = await Promise.all([run(['diff', ...DIFF_OPTIONS, '--numstat', '-z', ...sides, '--']), changes(sides)]);
+    const files = parseNumstat(numstat).map(file => { const { status = 'M', id = '' } = known.get(file.path) || {}; return { ...file, status, id }; });
     return to ? files : [...files, ...await untrackedFiles()];
   }
 
@@ -136,11 +160,13 @@ function gitRepository(desktop, folder) {
     return (await changedFiles(EMPTY_TREE, extra.hash)).map(file => ({ ...file, sides: [EMPTY_TREE, extra.hash] }));
   }
 
+  const newFileId = hash => `000000 ${'0'.repeat(40)} 100644 ${hash}`; // what parseRaw() gives once the file is committed
+  const untrackedPaths = async () => (await run(['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
   async function untrackedFiles() {
-    const paths = (await run(['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
+    const paths = await untrackedPaths(), hashes = await contentOf(paths.slice(0, MAX_FILES));
     return Promise.all(paths.map(async (path, index) => {
       const counted = index < 100 && parseNumstat(await run(['diff', '--no-index', '--numstat', '-z', '--', '/dev/null', path], { ok: [0, 1] }))[0];
-      return { add: 0, del: 0, binary: false, ...counted, path, old: path, status: '?' };
+      return { add: 0, del: 0, binary: false, ...counted, path, old: path, status: '?', id: newFileId(hashes.get(path) || '') };
     }));
   }
 
@@ -159,10 +185,13 @@ function gitRepository(desktop, folder) {
       return { branch: branch.trim() || 'HEAD', remoteHead: remoteHead.trim(), dirty: status.length > 0 };
     },
 
-    // Changes whenever a branch moves or, for the working tree, when a file is edited.
+    // Changes whenever a branch moves or, for the working tree, when the content of a file changes.
     async fingerprint(head) {
       const parts = [run(['for-each-ref', '--format=%(refname)%(objectname)']), tryRun(['rev-parse', 'HEAD'])];
-      if (head === WORKTREE) parts.push(run(['status', '--porcelain', '-z']), run(['diff', ...DIFF_OPTIONS, '--shortstat', 'HEAD', '--']));
+      if (head === WORKTREE) parts.push(
+        changes(['HEAD']).then(files => JSON.stringify([...files].map(([path, { id }]) => [path, id]))),
+        untrackedPaths().then(async paths => JSON.stringify([paths, [...await contentOf(paths.slice(0, MAX_FILES))]])),
+      );
       return (await Promise.all(parts)).join('\n');
     },
 
@@ -267,6 +296,7 @@ function gitRepository(desktop, folder) {
       });
     },
 
-    fetch: () => run(['fetch', '--no-recurse-submodules'], { timeout: 180000 }),
+    // Updates the remote-tracking branches of every remote, and removes those whose branch was deleted there.
+    fetch: () => run(['fetch', '--all', '--prune', '--no-recurse-submodules'], { timeout: 180000 }),
   };
 }
