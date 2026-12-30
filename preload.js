@@ -24,7 +24,7 @@ function spawn(program, args) {
   return { stdout: { on: on('out') }, stderr: { on: on('err') }, on: on(''), kill: async () => port.close() };
 }
 
-// The page only uses exec for the folder picker, which is osascript there: it ends with error -128 when cancelled.
+// The page only uses exec for the folder picker, which is osascript in the artifact: it ends with error -128 when cancelled.
 async function exec() {
   const folder = await ask('pick');
   return folder ? { stdout: folder, stderr: '', code: 0 } : { stdout: '', stderr: '-128', code: 1 };

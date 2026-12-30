@@ -2,14 +2,17 @@
   "name": "redline",
   "private": true,
   "productName": "RedLine",
+  "version": "1.0.0",
   "description": "Review git changes on this computer.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "build": "node build.js",
     "format": "prettier --write app tests *.js",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "electron": "45.8.2",
     "playwright": "1.63.0",
     "prettier": "3.10.3"

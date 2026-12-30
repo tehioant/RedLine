@@ -1,4 +1,4 @@
-// What RedLine does on this computer for the page: git, gh, the folder picker and opening files. Knows nothing about the web server.
+// What RedLine does on this computer for the page: git, gh and opening files.
 const { execFile, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -20,7 +20,6 @@ const GH_PULLS =
   /^pr\nlist\n-R\n[a-z0-9][a-z0-9.-]*\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\n--state\nopen\n--limit\n[0-9]+\n--json\n[A-Za-z,]+$/;
 const LONGEST = 200_000; // ms that a command may run
 const PATIENCE = 3000; // ms that a command gets to end by itself
-const PICK = ['-e', 'tell me to activate', '-e', 'POSIX path of (choose folder with prompt "Choose a git repository")'];
 // These open in their usual app. Text opens in the text editor, so that no script runs, and Finder shows the rest.
 const VIEWED = '.png .jpg .jpeg .gif .webp .heic .bmp .tif .tiff .ico .pdf'.split(' ');
 // The settings of a repository can name programs that git runs on the content of files. These are the ones of Git LFS.
@@ -202,11 +201,6 @@ async function* gh({ args }, signal) {
   yield* run('gh', args, { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' }, signal);
 }
 
-async function pickFolder() {
-  if (!MAC) throw new Refusal('The folder picker needs macOS. Type the path instead.');
-  return finish('osascript', PICK);
-}
-
 async function openFile({ path: wanted, reveal }) {
   const file = isPlain(wanted) && realPath(wanted);
   if (!file || ![...roots].some(root => file.startsWith(root + path.sep)))
@@ -224,8 +218,6 @@ module.exports = {
   git,
   openCommand,
   openFile,
-  pickFolder,
-  realPath,
   stopAll,
   withoutFilters,
 };

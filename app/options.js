@@ -1,4 +1,4 @@
-// The git commands that both the page and server.js need to know.
+// The git commands that both the page and commands.js need to know.
 // What every git command starts with.
 const GIT_OPTIONS = [
   '--no-pager',

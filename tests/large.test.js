@@ -53,13 +53,3 @@ test('a mark shows in the list, the bars and the strip', async () => {
   await page.evaluate(() => setSeen('b', false, false));
   assert.deepEqual(await places(), []);
 });
-
-test('a browser without the key is told how to get it', async () => {
-  const page = await redline.browser.newPage();
-  await page.goto(redline.address);
-  await page.waitForSelector('#toast:not([hidden])');
-  assert.match(await page.locator('#toast').innerText(), /Start RedLine.command again/);
-  await page.goto(`${redline.address}/#key=${redline.key}`);
-  await page.waitForSelector('#note-go:not([hidden])');
-  assert.doesNotMatch(page.url(), /key/);
-});

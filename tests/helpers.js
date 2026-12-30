@@ -1,12 +1,11 @@
-// Starts RedLine on a free port, makes throwaway repositories and opens them in a browser.
+// Starts RedLine and makes throwaway repositories.
 const assert = require('node:assert/strict');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs'),
-  net = require('node:net'),
   os = require('node:os'),
   path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
-const { chromium } = require('playwright');
+const { _electron } = require('playwright');
 
 const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'redline-'));
 const env = {
@@ -73,62 +72,34 @@ function isRunning(number) {
   return !/\) Z/.test(fs.readFileSync(`/proc/${number}/stat`, 'utf8'));
 }
 
-const freePort = () =>
-  new Promise(resolve => {
-    const probe = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
-
-async function startServer() {
-  const port = await freePort(),
-    address = `http://localhost:${port}`;
-  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-browser'], {
-    env: { ...env, REDLINE_PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  const key = await new Promise((resolve, reject) => {
-    let said = '';
-    child.stdout.on('data', text => {
-      said += text;
-      const found = /#key=([\w-]+)/.exec(said);
-      if (found) resolve(found[1]);
-    });
-    child.once('exit', code => reject(new Error(`The server ended with code ${code}`)));
-  });
-  return { port, address, key, child, stop: () => child.kill() };
-}
-
-async function startApp() {
-  const server = await startServer(),
-    browser = await chromium.launch();
-  // Opens a comparison in a page of its own. The names inside evaluate() are the globals of the app.
+// Starts RedLine with settings of its own. Its functions inside evaluate() are the globals of the page.
+async function startApp({ profile = 'profile', ...more } = {}) {
+  const args = [path.join(__dirname, '..'), `--user-data-dir=${path.join(home, profile)}`];
+  if (process.getuid() === 0) args.push('--no-sandbox'); // Chromium has no sandbox for root, as in a container
+  const redline = await _electron.launch({ args, env: { ...env, ...more } }),
+    page = await redline.firstWindow();
+  page.setDefaultTimeout(10_000);
+  page.on('pageerror', error => page.errors.push(String(error)));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForURL('redline://**');
+  await page.waitForFunction(() => app.desktop && !jobs);
+  // Opens a comparison as if RedLine had never been used.
   async function open(root, { base = 'main', head = 'Working tree', advanced = false } = {}) {
-    const context = await browser.newContext({ viewport: { width: 1360, height: 880 }, reducedMotion: 'reduce' }),
-      page = await context.newPage();
     page.errors = [];
-    page.on('pageerror', error => page.errors.push(String(error)));
-    await page.goto(`${server.address}/#key=${server.key}`);
     await page.evaluate(
       ([last, advanced]) => {
+        localStorage.clear();
         localStorage.setItem('last', JSON.stringify(last));
         localStorage.setItem('advanced', JSON.stringify(advanced));
+        history.replaceState(null, '', location.pathname);
       },
       [{ root, base, head }, advanced],
     );
     await reload(page);
     return page;
   }
-  return {
-    ...server,
-    browser,
-    open,
-    stop: async () => {
-      await browser.close();
-      server.stop();
-    },
-  };
+  page.errors = [];
+  return { redline, page, open, stop: () => redline.close() };
 }
 async function reload(page) {
   await page.reload();
@@ -148,7 +119,6 @@ module.exports = {
   settled,
   slowRepository,
   startApp,
-  startServer,
   textOf,
   until,
 };
