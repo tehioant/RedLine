@@ -1,6 +1,6 @@
 # RedLine
 
-Review git changes on this Mac. Needs Python 3.9+ and git.
+Review git changes on this Mac. Needs Node.js 22+ (`brew install node`) and git.
 
 - **Start:** double-click `RedLine.command`, or run `~/Applications/RedLine/RedLine.command`. It opens http://localhost:8795.
 - **Stop:** press Control-C in its Terminal window, or close the window.
@@ -16,4 +16,4 @@ The page loads nothing from the internet. The network is used for three things: 
 
 ## Tests
 
-`npm install`, `npx playwright install chromium`, then `npm test`. They need Node 22+, Python 3.9+ and git, and only touch repositories they make in a temporary folder. `npm run format` lays out the code.
+`npm install`, `npx playwright install chromium`, then `npm test`. They only touch repositories they make in a temporary folder. `npm run format` lays out the code.

@@ -51,7 +51,7 @@ const freePort = () =>
 async function startServer() {
   const port = await freePort(),
     address = `http://localhost:${port}`;
-  const child = spawn('python3', [path.join(__dirname, '..', 'server.py'), '--no-browser'], {
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--no-browser'], {
     env: { ...env, REDLINE_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
