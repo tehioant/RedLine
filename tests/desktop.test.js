@@ -1,16 +1,17 @@
 const { after, before, test } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
+const fs = require('node:fs'),
+  path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { _electron } = require('playwright');
 const { FETCH } = require('../app/options.js');
-const { env, home, isRunning, lines, repository, settled, slowRepository, until } = require('./helpers.js');
+const { env, home, isRunning, lines, repository, script, settled, slowRepository, until } = require('./helpers.js');
 
 // Starts the app with settings of its own, and gives it with its window.
-async function startDesktop(name) {
+async function startDesktop(name, more = {}) {
   const args = [path.join(__dirname, '..'), `--user-data-dir=${path.join(home, name)}`];
   if (process.getuid() === 0) args.push('--no-sandbox'); // Chromium has no sandbox for root, as in a container
-  const redline = await _electron.launch({ args, env }),
+  const redline = await _electron.launch({ args, env: { ...env, ...more } }),
     page = await redline.firstWindow();
   page.setDefaultTimeout(5000);
   await page.waitForURL('redline://**');
@@ -84,8 +85,10 @@ test('the page can only ask for what RedLine needs', async () => {
 });
 
 test('a path can be copied', async () => {
+  const before = await redline.evaluate(({ clipboard }) => clipboard.readText());
   await page.evaluate(() => navigator.clipboard.writeText('a/b.txt'));
   assert.equal(await redline.evaluate(({ clipboard }) => clipboard.readText()), 'a/b.txt');
+  await redline.evaluate(({ clipboard }, text) => clipboard.writeText(text), before);
 });
 
 test('the menu opens a repository chosen in the folder picker', async () => {
@@ -135,6 +138,16 @@ test('git stops when it is cancelled, and when the page leaves', async () => {
     await leave();
     await until(() => !isRunning(number));
   }
+});
+
+test('programs are found where the terminal finds them', async () => {
+  const shell = script('shell', `echo Welcome; PATH="${home}/tools:$PATH"; eval "$2"`);
+  fs.mkdirSync(path.join(home, 'tools'));
+  script('tools/gh', 'echo "[]"');
+  const other = await startDesktop('desktop-path', { SHELL: shell });
+  const pulls = ['pr', 'list', '-R', 'github.com/a/b', '--state', 'open', '--limit', '1', '--json', 'url'];
+  assert.deepEqual(await run(other.page, 'gh', pulls), { out: '[]\n', err: '', code: 0 });
+  await other.redline.close();
 });
 
 test('git stops when the app quits', async () => {
