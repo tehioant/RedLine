@@ -56,7 +56,10 @@ async function refresh() {
 }
 async function fetchRemote() {
   $('fetch').disabled = $('opt-fetch').disabled = true; $('fetch').textContent = 'Fetching';
-  try { await app.repo.fetch(); await refresh(); toast('Remote branches are up to date', 3); }
+  try {
+    try { await app.repo.fetch(); } catch (error) { await refresh(); throw error; } // the other remotes were still updated
+    await refresh(); toast('Remote branches are up to date', 3);
+  }
   finally { $('fetch').disabled = $('opt-fetch').disabled = false; $('fetch').textContent = 'Fetch'; }
 }
 function swapSides() {
@@ -119,7 +122,7 @@ function runPalette(index) { const item = palette.items[index]; if (item) { $('p
 function chooseRef(name) {
   const side = palette.mode;
   busy(async () => {
-    if (name !== WORKTREE) await app.repo.resolve(name).catch(() => { throw new Error(`“${name}” is not a branch, tag or commit in this repository.`); });
+    if (name !== WORKTREE) await app.repo.resolve(name);
     Object.assign(state, { [side]: name, commit: null, file: null, ...(side === 'base' && { keptBase: null }) }); app.whole = null;
     await compare();
     await VIEWS[state.view]();
@@ -132,8 +135,7 @@ const KEYS = [[`${mod}K`, 'Go to a file, branch or action'], ['j  k', 'Next or p
 function showKeys() { $('keys-list').innerHTML = KEYS.filter(([, , only]) => isOffered(only)).map(([key, what]) => `<dt>${esc(key)}</dt><dd>${esc(what)}</dd>`).join(''); $('keys').showModal(); }
 function toggleSplit() { if (!state.advanced) return; state.split = !state.split; storage.set('split', state.split); repaint(); }
 function toggleSide() { document.body.classList.toggle('noside'); if (innerWidth > 860) storage.set('noside', document.body.classList.contains('noside')); }
-const foldAll = folded => { for (const entry of entries.values()) setFolded(entry, folded); reloadPatchesIfOpen(folded); };
-const reloadPatchesIfOpen = folded => { if (!folded) for (const entry of entries.values()) if (!entry.hunks) { nearby.unobserve(entry.el); nearby.observe(entry.el); } };
+const foldAll = folded => { for (const entry of entries.values()) setFolded(entry, folded); };
 const SHORTCUTS = {
   '?': showKeys, '/': () => { document.body.classList.remove('noside'); $('find').focus(); $('find').select(); }, a: toggleAdvanced, b: toggleSide, r: () => busy(refresh),
   1: () => go('changes'), 2: () => go('graph'), 3: () => go('hotspots'), 4: () => go('activity'),

@@ -1,11 +1,12 @@
 // The Review view: a bar chart of the change, the continuous diff, the file tree and the strip that maps it.
-const MAX_FILES = 1500, HEAVY = 1200;
+const HEAVY = 1200;
 const STATUS = { A: 'new', D: 'deleted', R: 'renamed', C: 'copied', T: 'type changed', '?': 'not tracked yet' };
 let entries = new Map(), nearby = null, jumpedAt = 0;
 const shutFolders = new Set();
 
 /* ---------- viewed marks ---------- */
-const seenKey = file => `${file.path}|${app.range.key}|${file.add}|${file.del}`;
+// A mark holds as long as both sides of the file keep the same content, also after a new commit.
+const seenKey = file => `${file.path}|${file.id ?? app.range.key}|${file.add}|${file.del}`;
 const seenMarks = () => new Set(storage.get(`seen:${app.repo.root}`, []));
 const isSeen = path => entries.get(path)?.seen;
 function setSeen(path, seen, smooth = true) {
@@ -42,6 +43,7 @@ async function compare() {
   $('pick-base').textContent = sideName(state.base); $('pick-head').textContent = sideName(state.head);
   $('stale').hidden = true;
   if (!app.repo.sample) storage.set('last', { root: app.repo.root, base: state.base, head: state.head });
+  const stamp = app.repo.fingerprint(state.head).catch(() => ''); // read first, so that an edit made meanwhile is noticed later
   let result;
   try { result = await app.repo.compare(state); }
   catch (error) {
@@ -52,7 +54,8 @@ async function compare() {
   app.range = result;
   app.range.files.sort(byTreeOrder);
   renderReview();
-  app.stamp = await app.repo.fingerprint(state.head);
+  const known = await stamp;
+  if (run === compareRun) app.stamp = known;
 }
 async function checkForChanges() {
   if (app.repo.sample || !app.stamp || jobs) return;
@@ -132,7 +135,10 @@ function setFolded(entry, folded, smooth = false) {
   entry.el.classList.toggle('open', !folded);
   entry.el.querySelector('.fold').setAttribute('aria-expanded', !folded);
   entry.body.hidden = folded;
-  if (!folded && !entry.hunks) entry.body.style.minHeight = `${Math.min(entry.file.add + entry.file.del + 8, 60) * 24}px`;
+  if (!folded && !entry.hunks) {
+    entry.body.style.minHeight = `${Math.min(entry.file.add + entry.file.del + 8, 60) * 24}px`;
+    nearby.unobserve(entry.el); nearby.observe(entry.el); // loads it once it is near
+  }
   if (!smooth || !canMove()) return;
   entry.body.hidden = false;
   const full = folded ? tall : Math.min(entry.body.offsetHeight, $('flow').clientHeight), shut = { height: '0px', minHeight: '0px', opacity: 0 }, open = { height: `${full}px`, minHeight: '0px', opacity: 1 };

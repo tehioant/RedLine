@@ -13,7 +13,7 @@ POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline
 
 # Everything the page may ask of git. All of it only reads, except the two forms of fetch.
 READS = {'rev-parse', 'symbolic-ref', 'status', 'diff', 'log', 'for-each-ref', 'rev-list', 'ls-tree', 'ls-files', 'merge-base'}
-FETCH = ['fetch', '--no-recurse-submodules']
+FETCH = ['fetch', '--all', '--prune', '--no-recurse-submodules']
 GIT = ['git', '--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false',
        '-c', 'log.showSignature=false', '-c', 'color.ui=false']
 EXACT = [FETCH, ['remote', '-v'], ['worktree', 'list', '--porcelain']]
@@ -36,6 +36,8 @@ def allowed(args):
         return False
     if args in EXACT or FETCH_PULL.fullmatch('\n'.join(args)):
         return True
+    if args[0] == 'hash-object':  # only for files on disk: its options could store them
+        return args[1:2] == ['--']
     options = args[1:args.index('--')] if '--' in args else args[1:]
     # git accepts shortened long options, so refuse the prefixes of --output, --ext-diff and --textconv too.
     return args[0] in READS and not any(o.startswith(('--ou', '--ext', '--te', '--show-si')) for o in options)
