@@ -1,5 +1,5 @@
 // RedLine as a desktop app: a window with the page, and the programs that it may ask for. Nothing listens on the network.
-const { app, BrowserWindow, ipcMain, net, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const commands = require('./commands.js');
@@ -54,7 +54,10 @@ function answer(name, act) {
   });
 }
 answer('info', () => ({ home: app.getPath('home'), platform: process.platform }));
-answer('pick', commands.pickFolder);
+answer('pick', async () => {
+  const options = { message: 'Choose a git repository', properties: ['openDirectory'] };
+  return (await dialog.showOpenDialog(BrowserWindow.getAllWindows()[0], options)).filePaths[0];
+});
 answer('open', commands.openFile);
 
 /* ---------- the window ---------- */
@@ -66,6 +69,30 @@ app.on('web-contents-created', (event, contents) => {
   });
 });
 
+function setMenu(window) {
+  const open = {
+    label: 'Open Repository…',
+    accelerator: 'CmdOrCtrl+O',
+    click: () => window.webContents.executeJavaScript('showOpener()'),
+  };
+  const menu = [
+    { label: 'File', submenu: [open, { type: 'separator' }, { role: 'close' }] },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    { role: 'windowMenu' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(commands.MAC ? [{ role: 'appMenu' }, ...menu] : menu));
+}
+
 async function start() {
   await app.whenReady();
   protocol.handle('redline', serve);
@@ -73,13 +100,18 @@ async function start() {
   const allowed = 'clipboard-sanitized-write'; // to copy the path of a file
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(permission === allowed));
   session.defaultSession.setPermissionCheckHandler((contents, permission) => permission === allowed);
+  if (commands.MAC) app.dock.setIcon(path.join(__dirname, 'icon.png'));
   const window = new BrowserWindow({
+    name: 'main', // its size and place are kept under this name
+    windowStatePersistence: true,
     width: 1360,
     height: 880,
     minWidth: 720,
     minHeight: 520,
+    titleBarStyle: commands.MAC ? 'hiddenInset' : 'default',
     webPreferences: { preload: path.join(__dirname, 'preload.js') }, // the page is sandboxed and has no Node.js by default
   });
+  setMenu(window);
   await window.loadURL(`${ORIGIN}/index.html`);
 }
 

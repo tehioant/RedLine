@@ -1,6 +1,7 @@
 const { after, before, test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
 const { _electron } = require('playwright');
 const { FETCH } = require('../app/options.js');
 const { env, home, isRunning, lines, repository, settled, slowRepository, until } = require('./helpers.js');
@@ -11,6 +12,7 @@ async function startDesktop(name) {
   if (process.getuid() === 0) args.push('--no-sandbox'); // Chromium has no sandbox for root, as in a container
   const redline = await _electron.launch({ args, env }),
     page = await redline.firstWindow();
+  page.setDefaultTimeout(5000);
   await page.waitForURL('redline://**');
   await page.waitForFunction(() => app.desktop && !jobs);
   return { redline, page };
@@ -81,6 +83,70 @@ test('the page can only ask for what RedLine needs', async () => {
   assert.equal(await page.evaluate(() => typeof require + typeof process), 'undefinedundefined');
 });
 
+test('a path can be copied', async () => {
+  await page.evaluate(() => navigator.clipboard.writeText('a/b.txt'));
+  assert.equal(await redline.evaluate(({ clipboard }) => clipboard.readText()), 'a/b.txt');
+});
+
+test('the menu opens a repository chosen in the folder picker', async () => {
+  const { root, commit } = repository('desktop-picked');
+  commit('first');
+  const choose = filePaths =>
+    redline.evaluate(({ dialog }, filePaths) => {
+      dialog.showOpenDialog = async () => ({ filePaths });
+    }, filePaths);
+  await redline.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()
+      .items.find(({ label }) => label === 'File')
+      .submenu.items[0].click(),
+  );
+  await page.locator('#opener[open]').waitFor();
+  await page.evaluate(() => ($('browse').hidden = false)); // the page only offers it on macOS
+  await choose([]);
+  await page.click('#browse');
+  await page.waitForFunction(() => $('browse').textContent === 'Choose folder');
+  assert.ok(await page.locator('#opener[open]').isVisible());
+  assert.equal(await page.locator('#toast').innerText(), '');
+  await choose([root]);
+  await page.click('#browse');
+  await page.waitForFunction(root => app.repo.root === root, root);
+});
+
+test('the window keeps its size', async () => {
+  const size = ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize();
+  let other = await startDesktop('desktop-size');
+  await other.redline.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700));
+  await wait(1000); // Electron takes note of the size after a moment
+  await other.redline.close();
+  other = await startDesktop('desktop-size');
+  assert.deepEqual(await other.redline.evaluate(size), [900, 700]);
+  await other.redline.close();
+});
+
+test('git stops when it is cancelled, and when the page leaves', async () => {
+  for (const [name, leave] of [
+    ['cancel', () => page.evaluate(() => window.child.kill())],
+    ['leave', () => page.reload()],
+  ]) {
+    const { root, started } = slowRepository(`desktop-${name}`);
+    await beginFetch(page, root);
+    const number = await started();
+    assert.ok(isRunning(number));
+    await leave();
+    await until(() => !isRunning(number));
+  }
+});
+
+test('git stops when the app quits', async () => {
+  const other = await startDesktop('desktop-quit'),
+    { root, started } = slowRepository('desktop-quit-repo');
+  await beginFetch(other.page, root);
+  const number = await started();
+  await other.redline.close();
+  assert.ok(!isRunning(number));
+});
+
+// Last, because Playwright keeps waiting for the page that is refused here.
 test('the page stays in the app and only reads its own files', async () => {
   const address = page.url();
   await page.evaluate(() => {
@@ -105,32 +171,4 @@ test('the page stays in the app and only reads its own files', async () => {
   });
   assert.deepEqual(statuses, [200, 404, 404, 404]);
   assert.equal(page.url(), address);
-});
-
-test('a path can be copied', async () => {
-  await page.evaluate(() => navigator.clipboard.writeText('a/b.txt'));
-  assert.equal(await redline.evaluate(({ clipboard }) => clipboard.readText()), 'a/b.txt');
-});
-
-test('git stops when it is cancelled, and when the page leaves', async () => {
-  for (const [name, leave] of [
-    ['cancel', () => page.evaluate(() => window.child.kill())],
-    ['leave', () => page.reload()],
-  ]) {
-    const { root, started } = slowRepository(`desktop-${name}`);
-    await beginFetch(page, root);
-    const number = await started();
-    assert.ok(isRunning(number));
-    await leave();
-    await until(() => !isRunning(number));
-  }
-});
-
-test('git stops when the app quits', async () => {
-  const other = await startDesktop('desktop-quit'),
-    { root, started } = slowRepository('desktop-quit-repo');
-  await beginFetch(other.page, root);
-  const number = await started();
-  await other.redline.close();
-  assert.ok(!isRunning(number));
 });
