@@ -6,7 +6,7 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const LOG_FORMAT = '--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s';
 
 // External diff drivers, text converters and the fsmonitor hook are off, and git does not look inside submodules, so that reading a
-// repository runs none of its programs. Its content filters can only be turned off per repository: server.py does that.
+// repository runs none of its programs. Its content filters can only be turned off per repository: server.js does that.
 // This does not cover git's own connection to a remote: fetching, and a partial clone, whose missing files git gets as it reads.
 // The options before the git command are in options.js.
 const MAX_FILES = 1500; // files of one comparison that are shown
