@@ -27,8 +27,12 @@ const freePort = () => new Promise(resolve => { const probe = net.createServer()
 async function startServer() {
   const port = await freePort(), address = `http://localhost:${port}`;
   const child = spawn('python3', [path.join(__dirname, '..', 'server.py'), '--no-browser'], { env: { ...env, REDLINE_PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('exit', code => reject(new Error(`The server ended with code ${code}`))); });
-  return { port, address, child, stop: () => child.kill() };
+  const key = await new Promise((resolve, reject) => {
+    let said = '';
+    child.stdout.on('data', text => { said += text; const found = /#key=([\w-]+)/.exec(said); if (found) resolve(found[1]); });
+    child.once('exit', code => reject(new Error(`The server ended with code ${code}`)));
+  });
+  return { port, address, key, child, stop: () => child.kill() };
 }
 
 async function startApp() {
@@ -38,7 +42,7 @@ async function startApp() {
     const context = await browser.newContext({ viewport: { width: 1360, height: 880 }, reducedMotion: 'reduce' }), page = await context.newPage();
     page.errors = [];
     page.on('pageerror', error => page.errors.push(String(error)));
-    await page.goto(server.address);
+    await page.goto(`${server.address}/#key=${server.key}`);
     await page.evaluate(([last, advanced]) => { localStorage.setItem('last', JSON.stringify(last)); localStorage.setItem('advanced', JSON.stringify(advanced)); }, [{ root, base, head }, advanced]);
     await reload(page);
     return page;

@@ -10,17 +10,30 @@ const seenKey = file => `${file.path}|${file.id ?? app.range.key}|${file.add}|${
 const seenMarks = () => new Set(storage.get(`seen:${app.repo.root}`, []));
 const isSeen = path => entries.get(path)?.seen;
 function setSeen(path, seen, smooth = true) {
-  const entry = entries.get(path), marks = seenMarks();
+  const entry = entries.get(path);
   if (!entry) return;
-  seen ? marks.add(seenKey(entry.file)) : marks.delete(seenKey(entry.file));
-  storage.set(`seen:${app.repo.root}`, [...marks].slice(-3000));
-  entry.seen = seen;
-  setFolded(entry, seen, smooth);
+  setSeenAll([entry], seen, smooth);
   if (seen && entry.el.offsetTop < $('flow').scrollTop) scrollToEntry(entry);
-  entry.el.querySelector('input').checked = seen;
-  renderList(); renderProgress();
-  for (const leaf of document.querySelectorAll(`#spine [data-path="${CSS.escape(path)}"],#branch [data-leaf="${CSS.escape(path)}"]`)) leaf.classList.toggle('seen', seen);
 }
+// Changes the marks in place: drawing the lists again takes too long when a change has many files.
+function setSeenAll(changed, seen, smooth = false) {
+  const marks = seenMarks(), paths = new Set(changed.map(entry => entry.file.path));
+  for (const entry of changed) {
+    seen ? marks.add(seenKey(entry.file)) : marks.delete(seenKey(entry.file));
+    entry.seen = seen;
+    setFolded(entry, seen, smooth);
+    entry.el.querySelector('input').checked = seen;
+  }
+  storage.set(`seen:${app.repo.root}`, [...marks].slice(-3000));
+  for (const mark of document.querySelectorAll('#spine [data-path],#branch [data-leaf],#list-files [data-path]')) {
+    if (!paths.has(mark.dataset.path ?? mark.dataset.leaf)) continue;
+    mark.classList.toggle('seen', seen);
+    const tick = mark.querySelector('.tick');
+    if (tick) tick.innerHTML = tickHtml(seen);
+  }
+  renderProgress();
+}
+const tickHtml = seen => seen ? icon('tick') : '<i class="dot"></i>';
 function renderProgress() {
   const total = entries.size, done = [...entries.values()].filter(entry => entry.seen).length;
   $('progress').hidden = !total;
@@ -130,7 +143,7 @@ function renderReview() {
 function setFolded(entry, folded, smooth = false) {
   if (entry.folded === folded) return;
   entry.fold?.cancel(); entry.fold = null;
-  const tall = Math.min(entry.body.offsetHeight, $('flow').clientHeight);
+  const moves = smooth && canMove(), tall = moves && Math.min(entry.body.offsetHeight, $('flow').clientHeight); // measuring is slow for many files
   entry.folded = folded;
   entry.el.classList.toggle('open', !folded);
   entry.el.querySelector('.fold').setAttribute('aria-expanded', !folded);
@@ -139,7 +152,7 @@ function setFolded(entry, folded, smooth = false) {
     entry.body.style.minHeight = `${Math.min(entry.file.add + entry.file.del + 8, 60) * 24}px`;
     nearby.unobserve(entry.el); nearby.observe(entry.el); // loads it once it is near
   }
-  if (!smooth || !canMove()) return;
+  if (!moves) return;
   entry.body.hidden = false;
   const full = folded ? tall : Math.min(entry.body.offsetHeight, $('flow').clientHeight), shut = { height: '0px', minHeight: '0px', opacity: 0 }, open = { height: `${full}px`, minHeight: '0px', opacity: 1 };
   entry.body.style.overflow = 'hidden';
@@ -306,7 +319,7 @@ function treeRows(node, prefix, depth) {
     html += `<button class="row folder ${shut ? 'shut' : ''}" data-folder="${esc(path)}" aria-expanded="${!shut}" title="${esc(path)}" ${pad(depth)}><i class="fold-mark">${icon('chevron')}</i><span>${esc(name)}</span><i class="leaf" style="${folderHue(path)}"></i></button>`;
     if (!shut) html += treeRows(child, `${path}/`, depth + 1);
   }
-  return html + node.files.map(file => `<button class="row ${file.path === state.file ? 'on' : ''} ${isSeen(file.path) ? 'seen' : ''} ${file.status === 'D' ? 'gone' : ''}" data-path="${esc(file.path)}" title="${esc(file.path)}" ${pad(depth)}><i class="tick" style="${fileHue(file.path)}">${isSeen(file.path) ? icon('tick') : '<i class="dot"></i>'}</i><span>${esc(baseName(file.path))}</span>${file.binary ? '<small>binary</small>' : countHtml(file.add, file.del)}</button>`).join('');
+  return html + node.files.map(file => `<button class="row ${file.path === state.file ? 'on' : ''} ${isSeen(file.path) ? 'seen' : ''} ${file.status === 'D' ? 'gone' : ''}" data-path="${esc(file.path)}" title="${esc(file.path)}" ${pad(depth)}><i class="tick" style="${fileHue(file.path)}">${tickHtml(isSeen(file.path))}</i><span>${esc(baseName(file.path))}</span>${file.binary ? '<small>binary</small>' : countHtml(file.add, file.del)}</button>`).join('');
 }
 function reviewable() {
   const locals = new Map(app.refs.filter(ref => ref.kind === 'local').map(ref => [ref.name, ref.hash]));

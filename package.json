@@ -3,7 +3,7 @@
   "private": true,
   "description": "Only for the tests: RedLine itself needs no packages.",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js && python3 -m unittest discover -s tests"
   },
   "devDependencies": {
     "playwright": "1.63.0"

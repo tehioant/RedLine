@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """RedLine: review git changes in the browser. Serves only this computer; needs Python 3.9+ and git, and gh to list pull requests."""
-import codecs, html, json, os, re, secrets, shutil, signal, subprocess, sys, threading, urllib.request, webbrowser
+import codecs, json, os, re, secrets, selectors, shutil, signal, socket, subprocess, sys, threading, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get('REDLINE_PORT', '8795'))
 APP = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'app')
 MAC = sys.platform == 'darwin'
-TOKEN = secrets.token_urlsafe(32)
+SUPPORT = os.path.expanduser('~/Library/Application Support/RedLine') if MAC \
+    else os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'redline')
 HOSTS = {f'localhost:{PORT}', f'127.0.0.1:{PORT}'}
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2'}
 POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -25,9 +26,11 @@ GH_PULLS = re.compile(r'pr\nlist\n-R\n[a-z0-9][a-z0-9.-]*/[A-Za-z0-9_.-]+/[A-Za-
 GH_PLACES = os.pathsep.join([os.environ.get('PATH', ''), '/opt/homebrew/bin', '/usr/local/bin'])
 SECONDS = 200
 PICK = ['osascript', '-e', 'tell me to activate', '-e', 'POSIX path of (choose folder with prompt "Choose a git repository")']
-# Opening one of these would run it, so Finder shows it instead.
-RUNS = {'.app', '.command', '.tool', '.terminal', '.scpt', '.scptd', '.applescript', '.workflow', '.action', '.pkg', '.mpkg', '.dmg', '.jar',
-        '.webloc', '.inetloc', '.fileloc', '.url', '.mobileconfig', '.prefpane', '.exe', '.bat'}
+# These open in their usual app. Text opens in the text editor, so that no script runs, and Finder shows the rest.
+VIEWED = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.bmp', '.tif', '.tiff', '.ico', '.pdf'}
+# The settings of a repository can name programs that git runs on the content of files. These are the ones of Git LFS.
+READS_CONTENT = {'status', 'diff', 'hash-object'}
+LFS = {'git-lfs clean -- %f', 'git-lfs smudge -- %f', 'git-lfs smudge --skip -- %f', 'git-lfs filter-process', 'git-lfs filter-process --skip'}
 roots = set()  # repositories read since the start: only their files can be opened
 
 
@@ -41,6 +44,60 @@ def allowed(args):
     options = args[1:args.index('--')] if '--' in args else args[1:]
     # git accepts shortened long options, so refuse the prefixes of --output, --ext-diff and --textconv too.
     return args[0] in READS and not any(o.startswith(('--ou', '--ext', '--te', '--show-si')) for o in options)
+
+
+def load_key():
+    """The key that the page needs to use this server. Only this account can read the file it is kept in."""
+    path = os.path.join(SUPPORT, 'key')
+    try:
+        if os.path.exists(path):
+            info = os.stat(path)
+            if info.st_uid == os.getuid() and not info.st_mode & 0o077:
+                with open(path) as handle:
+                    key = handle.read().strip()
+                if len(key) >= 32:
+                    return key
+            os.remove(path)
+        os.makedirs(SUPPORT, mode=0o700, exist_ok=True)
+        key = secrets.token_urlsafe(32)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as handle:
+            handle.write(key)
+        return key
+    except OSError:
+        return secrets.token_urlsafe(32)  # good until RedLine stops
+
+
+KEY = load_key()
+
+
+def without_filters(root):
+    """The environment that turns off the content filters which the repository itself sets. Those of the person's own settings stay."""
+    found = subprocess.run([*GIT, '-C', root, 'config', '--show-scope', '-z', '--get-regexp', r'^filter\..*\.(clean|smudge|process)$'],
+                           stdin=subprocess.DEVNULL, capture_output=True).stdout.decode('utf-8', 'surrogateescape').split('\0')
+    names = set()
+    for scope, setting in zip(found[::2], found[1::2]):
+        key, _, program = setting.partition('\n')
+        if scope not in ('system', 'global', 'command') and program not in LFS:
+            names.add(key[len('filter.'):key.rindex('.')])
+    settings = [(f'filter.{name}.{key}', value) for name in sorted(names) for key, value in (('clean', ''), ('smudge', ''), ('process', ''), ('required', 'false'))]
+    first = int(os.environ.get('GIT_CONFIG_COUNT') or 0)
+    env = {'GIT_CONFIG_COUNT': str(first + len(settings))} if settings else {}
+    for i, (key, value) in enumerate(settings, first):
+        env.update({f'GIT_CONFIG_KEY_{i}': key, f'GIT_CONFIG_VALUE_{i}': value})
+    return env
+
+
+def open_command(path, reveal=False, mac=MAC):
+    """How to open a file without ever running it."""
+    def is_text():
+        with open(path, 'rb') as handle:
+            return b'\0' not in handle.read(8192)
+    if not reveal and os.path.isfile(path):
+        if os.path.splitext(path)[1].lower() in VIEWED:
+            return ['open' if mac else 'xdg-open', path]
+        if mac and is_text():
+            return ['open', '-t', path]
+    return ['open', '-R', path] if mac else ['xdg-open', os.path.dirname(path)]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -77,9 +134,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, b'Not found')
         with open(file, 'rb') as handle:
             body = handle.read()
-        if path in ('/', '/index.html'):
-            info = json.dumps({'token': TOKEN, 'home': os.path.expanduser('~'), 'platform': sys.platform})
-            body = body.replace(b'__REDLINE__', html.escape(info).encode())
         self.reply(200, body, kind)
 
     do_HEAD = do_GET
@@ -87,17 +141,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         origin = self.headers.get('Origin')
         if self.headers.get('Host') not in HOSTS or (origin and origin not in {f'http://{h}' for h in HOSTS}) \
-                or not secrets.compare_digest(self.headers.get('X-RedLine', '').encode(), TOKEN.encode()):
+                or not secrets.compare_digest(self.headers.get('X-RedLine', '').encode(), KEY.encode()):
             return self.reply(403, b'Forbidden')
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length', 0)), 1 << 20)))
-            act = {'/api/git': self.git, '/api/gh': self.gh, '/api/pick': self.pick, '/api/open': self.open}[self.path]
+            length = int(self.headers.get('Content-Length', 0))
+            body = json.loads(self.rfile.read(length)) if 0 < length <= 1 << 20 else None
+            if not isinstance(body, dict):
+                raise ValueError
+            act = {'/api/info': self.info, '/api/git': self.git, '/api/gh': self.gh, '/api/pick': self.pick, '/api/open': self.open}[self.path]
         except (ValueError, KeyError):
             return self.reply(400, b'Bad request')
         try:
             act(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def info(self, body):
+        self.reply(200, json.dumps({'home': os.path.expanduser('~'), 'platform': sys.platform}).encode(), 'application/json')
 
     def git(self, body):
         root, args = body.get('root'), body.get('args')
@@ -106,7 +166,8 @@ class Handler(BaseHTTPRequestHandler):
         if not os.path.isdir(root):
             return self.reply(400, f'{root} is not a folder on this computer.'.encode())
         # No terminal: if git needs a password it fails with a message instead of waiting for one.
-        if self.run([*GIT, '-C', root, *args], {'GIT_TERMINAL_PROMPT': '0'}) == 0:
+        env = {'GIT_TERMINAL_PROMPT': '0', **(without_filters(root) if args[0] in READS_CONTENT else {})}
+        if self.run([*GIT, '-C', root, *args], env) == 0:
             roots.add(os.path.realpath(root))
 
     def gh(self, body):
@@ -119,35 +180,52 @@ class Handler(BaseHTTPRequestHandler):
         self.run([program, *args], {'GH_PROMPT_DISABLED': '1', 'GH_NO_UPDATE_NOTIFIER': '1', 'NO_COLOR': '1'})
 
     def run(self, command, env):
-        """Streams the output of a command to the page as it comes, then returns its exit code."""
+        """Streams the output of a command to the page as it comes, then returns its exit code. Stops the command when the page leaves."""
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  env={**os.environ, **env}, start_new_session=True)
 
-        def stop():
+        def send_signal(number):
             try:
-                os.killpg(child.pid, signal.SIGKILL)
+                os.killpg(child.pid, number)
             except (ProcessLookupError, PermissionError):
                 pass
+
+        def stop():
+            send_signal(signal.SIGTERM)  # git then removes its lock files
+            try:
+                child.wait(3)
+            except subprocess.TimeoutExpired:
+                send_signal(signal.SIGKILL)
         timer = threading.Timer(SECONDS, stop)
         timer.start()
         errors = []
-        reader = threading.Thread(target=lambda: errors.append(child.stderr.read()))
+        reader = threading.Thread(target=lambda: errors.extend(iter(lambda: child.stderr.read1(1 << 16), b'')), daemon=True)
         reader.start()
+        ready = selectors.DefaultSelector()
         decoder = codecs.getincrementaldecoder('utf-8')('replace')
         send = lambda kind, data: self.wfile.write((json.dumps([kind, data]) + '\n').encode())
         try:
             self.start(200, 'application/x-ndjson')
+            ready.register(child.stdout, selectors.EVENT_READ)
+            ready.register(self.connection, selectors.EVENT_READ)
             while True:
-                chunk = child.stdout.read1(1 << 16)
+                waiting = [key.fileobj for key, _ in ready.select()]
+                if self.connection in waiting:
+                    if not self.connection.recv(1, socket.MSG_PEEK):
+                        raise ConnectionResetError
+                    ready.unregister(self.connection)
+                if child.stdout not in waiting:
+                    continue
+                chunk = os.read(child.stdout.fileno(), 1 << 16)
                 text = decoder.decode(chunk, not chunk)
                 if text:
                     send('out', text)
                 if not chunk:
                     break
-            reader.join()
             code = child.wait()
-            if errors[0]:
-                send('err', errors[0].decode('utf-8', 'replace'))
+            reader.join(3)  # a program that git left running, such as a shared ssh connection, can keep this open
+            if errors:
+                send('err', b''.join(errors).decode('utf-8', 'replace'))
             send('code', code)
             return code
         finally:
@@ -155,9 +233,11 @@ class Handler(BaseHTTPRequestHandler):
             if child.poll() is None:
                 stop()
             child.wait()
-            reader.join()
+            ready.close()
             child.stdout.close()
-            child.stderr.close()
+            reader.join(3)
+            if not reader.is_alive():
+                child.stderr.close()
 
     def pick(self, body):
         if not MAC:
@@ -169,10 +249,8 @@ class Handler(BaseHTTPRequestHandler):
         path = os.path.realpath(str(body.get('path', '')))
         if not os.path.exists(path) or not any(path.startswith(root + os.sep) for root in roots):
             return self.reply(400, b'This file is not in the open repository.')
-        reveal = body.get('reveal') or os.path.isdir(path) or os.access(path, os.X_OK) or os.path.splitext(path)[1].lower() in RUNS
-        command = ['open', *(['-R'] if reveal else []), path] if MAC else ['xdg-open', os.path.dirname(path) if reveal else path]
         try:
-            done = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            done = subprocess.run(open_command(path, bool(body.get('reveal'))), capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as error:
             return self.reply(500, str(error).encode())
         self.reply(200) if done.returncode == 0 else self.reply(500, (done.stderr.strip() or 'The file could not be opened.').encode())
@@ -183,9 +261,18 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def show(address):
+    if '--no-browser' in sys.argv:
+        return
+    address = f'{address}/#key={KEY}'
+    if MAC:  # through its input, because every account can see the arguments of a running program
+        subprocess.run(['osascript', '-'], input=f'open location "{address}"', capture_output=True, text=True)
+    else:
+        webbrowser.open(address)
+
+
 def main():
     address = f'http://localhost:{PORT}'
-    show = '--no-browser' not in sys.argv
     try:
         server = Server(('127.0.0.1', PORT), Handler)
     except OSError:
@@ -197,12 +284,12 @@ def main():
         if not running:
             sys.exit(f'Port {PORT} is used by another program. Start RedLine on another one: REDLINE_PORT=8796 python3 "{os.path.realpath(__file__)}"')
         print(f'RedLine is already running at {address}')
-        if show:
-            webbrowser.open(address)
+        show(address)
         return
     print(f'RedLine is running at {address}\nKeep this window open. Press Control-C to stop.', flush=True)
-    if show:
-        webbrowser.open(address)
+    if '--no-browser' in sys.argv:
+        print(f'Open {address}/#key={KEY}', flush=True)
+    show(address)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
