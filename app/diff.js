@@ -72,7 +72,7 @@ function unifiedRow(line, i, lines) {
   const ends = tone ? `${lines[i - 1]?.type === line.type ? '' : 'top'} ${lines[i + 1]?.type === line.type ? '' : 'end'}` : ''; // a run of changed lines has round corners
   return `<tr class="${ends}"><td class="n ${tone}">${line.old ?? ''}</td><td class="n ${tone}">${line.new ?? ''}</td><td class="t ${tone}" data-s="${line.type}">${line.html}</td></tr>`;
 }
-function diffTable(hunks, { split, all }) {
+function diffTable(hunks, { split, all, context }) {
   const span = split ? 4 : 3;
   let html = '', budget = all ? Infinity : MAX_LINES, reached = 1;
   for (const hunk of hunks) {
@@ -84,5 +84,7 @@ function diffTable(hunks, { split, all }) {
     budget -= rows.length;
     reached = Math.max(1, hunk.newStart) + hunk.lines.filter(line => line.new).length;
   }
+  const last = hunks.at(-1).lines, below = last.length - 1 - last.findLastIndex(line => line.type !== ' '); // fewer than asked for: the file ends there
+  if (budget >= 0 && below >= context) html += `<tr class="gap"><td colspan="${span}"><button data-act="more">Show more lines below</button></td></tr>`;
   return `<table class="code">${split ? '<colgroup><col class="n"><col><col class="n"><col></colgroup>' : ''}<tbody>${html}</tbody></table>${budget < 0 ? '<p>This file is long, so only its start is shown. <button class="btn" data-act="all">Show every line</button></p>' : ''}`;
 }

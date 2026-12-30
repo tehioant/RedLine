@@ -194,3 +194,5 @@ dialog[open],.menu[open]>div,#toast{animation:pop .32s var(--ease)}@keyframes po
 .wk{grid-template-columns:120px minmax(0,1fr) 78px;gap:12px}.wide{padding-inline:20px}.hero{margin:8px;padding:26px 20px 34px;border-radius:22px 22px 50% 50%/22px 22px 28px 28px}.file{padding:22px 12px 0}#a-stream{height:200px}}
 @media(max-width:560px){#palette-key,.search,#fetch{display:none}.file>header{flex-wrap:wrap;gap:4px}.file>header .icon{display:none}.fold{flex-basis:100%}.file>header .count{margin-inline-start:44px;margin-inline-end:auto}.code .n{min-width:34px;padding:0 6px}.wrap .code .n{width:34px}.code .t{padding:0 10px 0 22px}.code .t::before{left:7px}.r>small:last-child{display:none}.wk{grid-template-columns:96px minmax(0,1fr) 58px}.wk .count{white-space:normal}.wk>button .face{display:none}}
 @media(pointer:coarse){.btn,.icon,select,.ref,.seg button,input[type=search],input[type=text],.row,.item,.see,#note .btn{min-height:44px}.icon{min-width:44px}input{font-size:16px!important}}
+/* Read aloud by screen readers, not shown. */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

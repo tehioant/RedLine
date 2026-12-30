@@ -15,8 +15,8 @@ POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline
 # Everything the page may ask of git. All of it only reads, except the two forms of fetch.
 READS = {'rev-parse', 'symbolic-ref', 'status', 'diff', 'log', 'for-each-ref', 'rev-list', 'ls-tree', 'ls-files', 'merge-base'}
 FETCH = ['fetch', '--all', '--prune', '--no-recurse-submodules']
-GIT = ['git', '--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false',
-       '-c', 'log.showSignature=false', '-c', 'color.ui=false', '-c', 'diff.suppressBlankEmpty=false']
+with open(os.path.join(APP, 'options.js'), encoding='utf-8') as options:
+    GIT = ['git', *json.loads(re.search(r'GIT_OPTIONS = (\[.*?\]);', options.read(), re.S)[1])]
 EXACT = [FETCH, ['remote', '-v'], ['worktree', 'list', '--porcelain']]
 # One pull request, and the branch it goes into as its remote-tracking branch.
 FETCH_PULL = re.compile(r'fetch\n--no-recurse-submodules\n--no-tags\n(?P<remote>[A-Za-z0-9_][A-Za-z0-9_./-]*)\nrefs/pull/[0-9]+/head\n'

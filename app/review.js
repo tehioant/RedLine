@@ -113,7 +113,7 @@ function headHtml() {
   return `<div class="hero"><h1>${esc(pull ? pull.title : sideName(state.head))}</h1><p>${from}${plural(range.ahead, 'commit')}${pull ? '' : who}. ${size}.${range.behind ? ` ${esc(sideName(state.base))} has moved on by ${plural(range.behind, 'commit')} since.` : ''}</p>${link}${BRANCH}</div>`;
 }
 function fileHtml(entry, index) {
-  const { file, seen } = entry, dir = dirName(file.path), word = STATUS[file.status], canOpen = app.desktop?.shell && !app.repo.sample && file.status !== 'D';
+  const { file, seen } = entry, dir = dirName(file.path), word = file.nested ? 'another repository' : STATUS[file.status], canOpen = app.desktop?.shell && !app.repo.sample && file.status !== 'D';
   return `<article class="file" data-index="${index}" data-path="${esc(file.path)}"><header>
     <button class="fold" data-act="fold" aria-expanded="false"><i class="leaf" style="${fileHue(file.path)}"></i><span><b>${esc(baseName(file.path))}</b>${dir || word ? `<em>${esc(dir)}${word ? `${dir ? ', ' : ''}${file.status === 'R' ? `renamed from ${esc(file.old)}` : word}` : ''}</em>` : ''}</span></button>
     ${file.binary ? '<small>binary</small>' : countHtml(file.add, file.del)}
@@ -182,8 +182,9 @@ async function loadEntry(entry, force = false) {
 function paintEntry(entry) {
   const { file, hunks, body } = entry;
   body.style.minHeight = '';
-  if (hunks.length) { body.innerHTML = diffTable(hunks, { split: isSplit(), all: entry.all }); return; }
-  body.innerHTML = `<p>${file.binary ? 'This is a binary file, so there is no text to compare.' : file.old !== file.path ? 'Renamed, with the same text.' : skipsSpaces() ? 'Only spaces changed.' : 'No text changed. The file may be empty, or only its permissions changed.'}</p>`;
+  if (hunks.length) { body.innerHTML = diffTable(hunks, { split: isSplit(), all: entry.all, context: entry.context }); return; }
+  if (file.nested) { body.innerHTML = '<p>This folder is a git repository of its own. Open it as a repository to read its changes.</p>'; return; }
+  body.innerHTML = `<p>${file.binary ? 'This is a binary file, so there is no text to compare.' : file.old !== file.path ? 'Renamed, with the same text.' : skipsSpaces() ? 'Only spaces changed.' : file.status === '?' ? 'There is no text to show. The file is empty, or it is a link to a folder.' : 'No text changed. The file may be empty, or only its permissions changed.'}</p>`;
 }
 const isSplit = () => state.advanced && state.split && innerWidth > 860;
 const skipsSpaces = () => state.advanced && state.ignoreSpace;

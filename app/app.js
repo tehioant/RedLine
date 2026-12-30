@@ -28,11 +28,12 @@ function toggleAdvanced() {
 /* ---------- repository ---------- */
 async function openRepository(next, saved) {
   const info = await next.open(), refs = await next.refs();
+  if (info.unborn && !refs.length) throw new Error(`${next.name} has no commits yet, so there is nothing to compare. Make a first commit, then open it again.`);
   Object.assign(app, { repo: next, refs, range: null, stats: null, tree: null, whole: null, stamp: '' }); // no range: the files still on the page belong to the old repository
   forgetLists(); wholeSections.clear(); zoom = ''; shutFolders.clear(); loadHues(next.root);
   $('open-repo').innerHTML = `<b>${esc(next.name)}</b><small>${next.sample ? 'Sample repository' : esc(next.root)}</small>`;
   app.mainline = [info.remoteHead, 'origin/main', 'origin/master', 'main', 'master'].find(name => refs.some(ref => ref.name === name)) || refs[0]?.name || 'HEAD';
-  Object.assign(state, { base: app.mainline, head: info.dirty ? WORKTREE : info.branch, commit: null, file: null, list: 'files', pull: null, keptBase: null });
+  Object.assign(state, { base: app.mainline, head: info.unborn ? app.mainline : info.dirty ? WORKTREE : info.branch, commit: null, file: null, list: 'files', pull: null, keptBase: null });
   $('find').value = '';
   if (saved?.root === next.root) {
     const sides = [saved.base, saved.head].filter(rev => rev !== WORKTREE);
@@ -148,7 +149,8 @@ const REVIEW_SHORTCUTS = {
 addEventListener('keydown', event => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (!document.querySelector('dialog[open]')) openPalette('all'); return; }
   if (event.key === 'Escape' && event.target.matches('#find')) { event.target.value = ''; renderList(); event.target.blur(); }
-  if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches('input:not([type=checkbox]),select') || document.querySelector('dialog[open]')) return;
+  const typed = event.altKey && '[]'.includes(event.key); // many keyboards, such as French ones, need Option or AltGr for these two
+  if (!typed && (event.metaKey || event.ctrlKey || event.altKey) || event.target.matches('input:not([type=checkbox]),select') || document.querySelector('dialog[open]')) return;
   const act = SHORTCUTS[event.key] || (state.view === 'changes' && REVIEW_SHORTCUTS[event.key]);
   if (act) { event.preventDefault(); act(); }
 });

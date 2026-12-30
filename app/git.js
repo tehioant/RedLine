@@ -7,7 +7,7 @@ const LOG_FORMAT = '--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s';
 
 // External diff drivers, text converters and the fsmonitor hook are off, and git does not look inside submodules, so that reading a
 // repository runs none of its programs. Its content filters can only be turned off per repository: server.py does that.
-const GIT_OPTIONS = ['--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'log.showSignature=false', '-c', 'color.ui=false', '-c', 'diff.suppressBlankEmpty=false'];
+// The options before the git command are in options.js.
 const MAX_FILES = 1500; // files of one comparison that are shown
 const DIFF_OPTIONS = ['--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--ignore-submodules=dirty', '-M'];
 
@@ -129,9 +129,10 @@ function gitRepository(desktop, folder) {
     || hashOf(rev).catch(error => { throw error.code === undefined ? error : new Error(`“${rev}” is not a branch, tag or commit in this repository.`); });
   const commitsBetween = async (from, to) => parseCommits(await run(['log', '-n', '1000', LOG_FORMAT, to, `^${from}`, '--']));
 
+  const isNested = path => path.endsWith('/'); // git lists a repository inside this one as a folder
   // The content of files on disk, as the hashes git would give them. A link, or a file that cannot be read, has none.
-  async function contentOf(paths) {
-    const hashes = new Map();
+  async function contentOf(all) {
+    const paths = all.filter(path => !isNested(path)), hashes = new Map();
     const read = async part => {
       const lines = (await run(['hash-object', '--', ...part])).split('\n');
       part.forEach((path, i) => hashes.set(path, lines[i]));
@@ -172,6 +173,7 @@ function gitRepository(desktop, folder) {
   async function untrackedFiles() {
     const paths = await untrackedPaths(), hashes = await contentOf(paths.slice(0, MAX_FILES));
     return Promise.all(paths.map(async (path, index) => {
+      if (isNested(path)) return { add: 0, del: 0, binary: false, path: path.slice(0, -1), old: path.slice(0, -1), status: '?', id: '', nested: true };
       const counted = index < 100 && parseNumstat(await run(['diff', '--no-index', '--numstat', '-z', '--', '/dev/null', path], { ok: [0, 1] }))[0];
       return { add: 0, del: 0, binary: false, ...counted, path, old: path, status: '?', id: newFileId(hashes.get(path) || '') };
     }));
@@ -185,11 +187,11 @@ function gitRepository(desktop, folder) {
 
     async open() {
       root = (await run(['rev-parse', '--show-toplevel'])).trim();
-      const [branch, remoteHead, status] = await Promise.all([
+      const [branch, remoteHead, status, first] = await Promise.all([
         tryRun(['symbolic-ref', '-q', '--short', 'HEAD']), tryRun(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']),
-        run(['status', '--porcelain', '-z', '--ignore-submodules=dirty']),
+        run(['status', '--porcelain', '-z', '--ignore-submodules=dirty']), tryRun(['rev-parse', '--verify', '--quiet', 'HEAD']),
       ]);
-      return { branch: branch.trim() || 'HEAD', remoteHead: remoteHead.trim(), dirty: status.length > 0 };
+      return { branch: branch.trim() || 'HEAD', remoteHead: remoteHead.trim(), dirty: status.length > 0, unborn: !first.trim() };
     },
 
     // Changes whenever a branch moves or, for the working tree, when the content of a file changes.
@@ -274,8 +276,9 @@ function gitRepository(desktop, folder) {
     // The commits of a comparison, newest first.
     commits: async ({ base, head }) => commitsBetween(...await Promise.all([resolve(base), resolve(head === WORKTREE ? 'HEAD' : head)])),
 
-    patch(file, range, { context, ignoreSpace }) {
+    async patch(file, range, { context, ignoreSpace }) {
       const options = [...DIFF_OPTIONS, `-U${context}`, ...(ignoreSpace ? ['-w'] : [])];
+      if (file.nested) return '';
       if (file.status === '?') return run(['diff', ...options, '--no-index', '--', '/dev/null', file.path], { ok: [0, 1] });
       const sides = file.sides || (range.to ? [range.from, range.to] : [range.from]);
       return run(['diff', ...options, ...sides, '--', ...new Set([file.old, file.path])]);
