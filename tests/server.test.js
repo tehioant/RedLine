@@ -6,8 +6,7 @@ const fs = require('node:fs'),
   path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { setTimeout: wait } = require('node:timers/promises');
-const { env, home, repository, startServer } = require('./helpers.js');
+const { env, home, isRunning, repository, script, slowRepository, startServer, until } = require('./helpers.js');
 Object.assign(process.env, env);
 const { KEY, SUPPORT, loadKey } = require('../server.js');
 const { openCommand, withoutFilters } = require('../commands.js');
@@ -19,36 +18,6 @@ before(async () => {
 });
 after(() => server.stop());
 
-const script = (name, text) => {
-  const file = path.join(home, name);
-  fs.writeFileSync(file, `#!/bin/sh\n${text}\n`, { mode: 0o755 });
-  return file;
-};
-// A repository whose fetch waits for a minute, and the number of the program that waits.
-function slowRepository(name) {
-  const { root, git } = repository(name),
-    file = path.join(home, `${name}.pid`);
-  git('remote', 'add', 'origin', 'ssh://nowhere/x');
-  git('config', 'core.sshCommand', script(`${name}.ssh`, `echo $$ > "${file}"; exec sleep 60`));
-  const started = async () => {
-    await until(() => fs.existsSync(file) && fs.statSync(file).size);
-    return Number(fs.readFileSync(file, 'utf8'));
-  };
-  return { root, started };
-}
-async function until(check) {
-  for (const end = Date.now() + 5000; !check(); await wait(50)) assert.ok(Date.now() < end, 'took too long');
-}
-function isRunning(number) {
-  try {
-    process.kill(number, 0);
-  } catch {
-    return false;
-  }
-  // A stopped program that nobody collected yet still has a number. macOS has no /proc.
-  if (!fs.existsSync('/proc/self')) return true;
-  return !/\) Z/.test(fs.readFileSync(`/proc/${number}/stat`, 'utf8'));
-}
 function ask(path, { method = 'POST', body = {}, raw = JSON.stringify(body), headers = {}, port = server.port } = {}) {
   const request = http.request({
     host: '127.0.0.1',
