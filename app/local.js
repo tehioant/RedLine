@@ -1,5 +1,6 @@
 // Stands in for the Claude desktop capability: git, gh, the folder picker and opening files go through server.js on this computer.
 (() => {
+  if (window.claude) return; // the desktop app brings its own
   // server.js opens the page with its key after the #. The key stays in this browser, and other accounts on this computer do not have it.
   const takeKey = () => {
     const given = /^#key=([\w-]+)$/.exec(location.hash)?.[1];

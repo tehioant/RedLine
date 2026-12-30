@@ -1,12 +1,16 @@
 {
   "name": "redline",
   "private": true,
-  "description": "Only for the tests: RedLine itself needs no packages.",
+  "productName": "RedLine",
+  "description": "Review git changes on this computer.",
+  "main": "main.js",
   "scripts": {
+    "start": "electron .",
     "format": "prettier --write app tests *.js",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {
+    "electron": "45.8.2",
     "playwright": "1.63.0",
     "prettier": "3.10.3"
   }

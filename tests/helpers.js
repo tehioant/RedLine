@@ -1,9 +1,11 @@
 // Starts RedLine on a free port, makes throwaway repositories and opens them in a browser.
+const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs'),
   net = require('node:net'),
   os = require('node:os'),
   path = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
 const { chromium } = require('playwright');
 
 const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'redline-'));
@@ -39,6 +41,37 @@ function repository(name) {
   return { root, git, write, commit };
 }
 const lines = (count, word = 'line') => Array.from({ length: count }, (_, i) => `${word} ${i + 1}\n`).join('');
+
+const script = (name, text) => {
+  const file = path.join(home, name);
+  fs.writeFileSync(file, `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  return file;
+};
+// A repository whose fetch waits for a minute, and the number of the program that waits.
+function slowRepository(name) {
+  const { root, git } = repository(name),
+    file = path.join(home, `${name}.pid`);
+  git('remote', 'add', 'origin', 'ssh://nowhere/x');
+  git('config', 'core.sshCommand', script(`${name}.ssh`, `echo $$ > "${file}"; exec sleep 60`));
+  const started = async () => {
+    await until(() => fs.existsSync(file) && fs.statSync(file).size);
+    return Number(fs.readFileSync(file, 'utf8'));
+  };
+  return { root, started };
+}
+async function until(check) {
+  for (const end = Date.now() + 5000; !check(); await wait(50)) assert.ok(Date.now() < end, 'took too long');
+}
+function isRunning(number) {
+  try {
+    process.kill(number, 0);
+  } catch {
+    return false;
+  }
+  // A stopped program that nobody collected yet still has a number. macOS has no /proc.
+  if (!fs.existsSync('/proc/self')) return true;
+  return !/\) Z/.test(fs.readFileSync(`/proc/${number}/stat`, 'utf8'));
+}
 
 const freePort = () =>
   new Promise(resolve => {
@@ -104,4 +137,18 @@ async function reload(page) {
 const settled = page => page.waitForFunction(() => !app.repo.sample && app.range && !jobs);
 const textOf = (page, file) => page.locator(`.file[data-path="${file}"] .body`).innerText();
 
-module.exports = { env, home, lines, reload, repository, settled, startApp, startServer, textOf };
+module.exports = {
+  env,
+  home,
+  isRunning,
+  lines,
+  reload,
+  repository,
+  script,
+  settled,
+  slowRepository,
+  startApp,
+  startServer,
+  textOf,
+  until,
+};

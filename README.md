@@ -14,6 +14,12 @@ Text files open in your text editor, so that a script never runs. Images and PDF
 Content filters that a repository sets for itself are not run, except those of Git LFS. Files stored through another filter, such as git-crypt, can then show as changed.
 The page loads nothing from the internet. The network is used for three things: **Fetch**, the list of pull requests, and opening a pull request that is not on this Mac yet.
 
+## The desktop app
+
+RedLine is becoming a Mac app. To try it, run `npm install` and then `npm start`: it opens in a window of its own, and nothing listens on a port. The first start downloads Electron. Settings and viewed marks are kept apart from those of the browser.
+
+`main.js` opens the window and runs the commands, `preload.js` gives the page its way to ask for them, and `commands.js` decides what is allowed.
+
 ## Tests
 
-`npm install`, `npx playwright install chromium`, then `npm test`. They only touch repositories they make in a temporary folder. `npm run format` lays out the code.
+`npm install`, `npx playwright install chromium`, then `npm test`. On Linux without a screen, use `xvfb-run npm test`. They only touch repositories they make in a temporary folder. `npm run format` lays out the code.
