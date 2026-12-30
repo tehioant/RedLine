@@ -1,4 +1,4 @@
-import http.client, json, os, socket, stat, subprocess, sys, tempfile, time, unittest
+import http.client, http.server, json, os, socket, stat, subprocess, sys, tempfile, threading, time, unittest
 
 HOME = tempfile.TemporaryDirectory()
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -70,6 +70,14 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.post('/api/git', None, raw=raw)[0], 400, raw)
         self.assertEqual(self.post('/api/git', None, {'Content-Length': '-5'}, raw='')[0], 400)
         self.assertEqual(self.post('/api/nothing', {})[0], 400)
+        self.assertEqual(self.post('/api/git', None, raw='[' * 100000)[0], 400)
+        for path in ('\ud800', 'a\0b'):
+            self.assertEqual(self.post('/api/open', {'path': path})[0], 400)
+            self.assertEqual(self.post('/api/git', {'root': path, 'args': ['status']})[0], 400)
+            self.assertEqual(self.post('/api/git', {'root': HOME.name, 'args': ['log', path]})[0], 400)
+        with socket.create_connection(('127.0.0.1', PORT)) as connection:
+            connection.sendall(f'GET /a\0b HTTP/1.0\r\nHost: localhost:{PORT}\r\n\r\n'.encode())
+            self.assertIn(b' 400 ', connection.recv(1000))
 
     def test_only_listed_git_commands_run(self):
         root = repository('commands')
@@ -91,6 +99,16 @@ class ServerTest(unittest.TestCase):
         connection.close()
         self.wait_for(lambda: not self.is_running(number))
 
+    def test_both_addresses_of_localhost_are_taken(self):
+        try:
+            with socket.socket(socket.AF_INET6) as connection:
+                connection.bind(('::1', 0))
+        except OSError:
+            self.skipTest('no IPv6 here')
+        with socket.create_connection(('::1', PORT)) as connection:
+            connection.sendall(f'GET /api/ping?x HTTP/1.0\r\nHost: localhost:{PORT}\r\n\r\n'.encode())
+            self.assertIn(b' 200 ', connection.recv(1000))
+
     @staticmethod
     def is_running(number):
         try:
@@ -108,6 +126,55 @@ class ServerTest(unittest.TestCase):
         while not check():
             self.assertLess(time.time(), end, 'took too long')
             time.sleep(.05)
+
+
+class StartTest(unittest.TestCase):
+    def start(self, port):
+        return subprocess.run([sys.executable, os.path.join(ROOT, 'server.py'), '--no-browser'], env={**os.environ, 'REDLINE_PORT': str(port)},
+                              capture_output=True, text=True, timeout=15)
+
+    def test_the_key_is_not_given_to_a_server_of_someone_else(self):
+        class Fake(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'RedLine')
+
+            def log_message(self, *args):
+                pass
+        fake = http.server.HTTPServer(('127.0.0.1', 0), Fake)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.server_close)
+        self.addCleanup(fake.shutdown)
+        done = self.start(fake.server_port)
+        self.assertEqual(done.returncode, 1)
+        self.assertNotIn(server.KEY, done.stdout + done.stderr)
+
+    def test_a_second_start_opens_the_first_and_stopping_ends_its_commands(self):
+        root, pid = repository('stopping'), os.path.join(HOME.name, 'pid2')
+        git(root, 'remote', 'add', 'origin', 'ssh://nowhere/x')
+        git(root, 'config', 'core.sshCommand', script('ssh2', f'echo $$ > "{pid}"; exec sleep 60'))
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            port = free.getsockname()[1]
+        child = subprocess.Popen([sys.executable, os.path.join(ROOT, 'server.py'), '--no-browser'], env={**os.environ, 'REDLINE_PORT': str(port)}, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(child.stdout.close)
+        child.stdout.readline()
+        again = self.start(port)
+        self.assertEqual(again.returncode, 0)
+        self.assertIn('already running', again.stdout)
+        self.assertIn(server.KEY, again.stdout)
+        with socket.create_connection(('127.0.0.1', port)) as connection:
+            body = json.dumps({'root': root, 'args': server.FETCH})
+            connection.sendall(f'POST /api/git HTTP/1.0\r\nHost: localhost:{port}\r\nX-RedLine: {server.KEY}\r\nContent-Length: {len(body)}\r\n\r\n{body}'.encode())
+            end = time.time() + 5
+            while not (os.path.exists(pid) and os.path.getsize(pid)) and time.time() < end:
+                time.sleep(.05)
+            with open(pid) as handle:
+                number = int(handle.read())
+            child.terminate()
+            child.wait(10)
+        self.assertFalse(ServerTest.is_running(number))
 
 
 class FilterTest(unittest.TestCase):
@@ -133,6 +200,10 @@ class FilterTest(unittest.TestCase):
         git(root, 'config', 'filter.lfs.clean', 'git-lfs clean -- %f')
         git(root, 'config', 'filter.lfs.process', 'git-lfs filter-process')
         git(root, 'config', '--global', 'filter.mine.clean', 'cat')
+        self.assertEqual(server.without_filters(root), {})
+        git(root, 'config', 'lfs.extension.odd.clean', 'evil')
+        self.assertIn('filter.lfs.clean', server.without_filters(root).values())
+        git(root, 'config', '--remove-section', 'lfs.extension.odd')
         self.assertEqual(server.without_filters(root), {})
         git(root, 'config', 'filter.lfs.process', 'git-lfs filter-process; evil')
         self.assertIn('filter.lfs.process', server.without_filters(root).values())

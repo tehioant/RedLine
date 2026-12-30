@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """RedLine: review git changes in the browser. Serves only this computer; needs Python 3.9+ and git, and gh to list pull requests."""
-import codecs, json, os, re, secrets, selectors, shutil, signal, socket, subprocess, sys, threading, urllib.request, webbrowser
+import codecs, errno, hashlib, hmac, http.client, json, os, re, secrets, selectors, shutil, signal, socket, subprocess, sys, threading, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get('REDLINE_PORT', '8795'))
@@ -14,10 +14,11 @@ POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline
 
 # Everything the page may ask of git. All of it only reads, except the two forms of fetch.
 READS = {'rev-parse', 'symbolic-ref', 'status', 'diff', 'log', 'for-each-ref', 'rev-list', 'ls-tree', 'ls-files', 'merge-base'}
-FETCH = ['fetch', '--all', '--prune', '--no-recurse-submodules']
-GIT = ['git', '--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false',
-       '-c', 'log.showSignature=false', '-c', 'color.ui=false', '-c', 'diff.suppressBlankEmpty=false']
-EXACT = [FETCH, ['remote', '-v'], ['worktree', 'list', '--porcelain']]
+with open(os.path.join(APP, 'options.js'), encoding='utf-8') as handle:
+    OPTIONS = {name: json.loads(value) for name, value in re.findall(r'const (\w+) = (\[.*?\]);\n', handle.read(), re.S)}
+GIT = ['git', *OPTIONS['GIT_OPTIONS']]
+FETCH = OPTIONS['FETCH']
+EXACT = [FETCH, OPTIONS['FETCH_TARGETS'], ['remote', '-v'], ['worktree', 'list', '--porcelain']]
 # One pull request, and the branch it goes into as its remote-tracking branch.
 FETCH_PULL = re.compile(r'fetch\n--no-recurse-submodules\n--no-tags\n(?P<remote>[A-Za-z0-9_][A-Za-z0-9_./-]*)\nrefs/pull/[0-9]+/head\n'
                         r'\+refs/heads/(?P<base>[^\s:*?\[\\^~]+):refs/remotes/(?P=remote)/(?P=base)')
@@ -31,6 +32,7 @@ VIEWED = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.bmp', '.tif', '.t
 # The settings of a repository can name programs that git runs on the content of files. These are the ones of Git LFS.
 READS_CONTENT = {'status', 'diff', 'hash-object'}
 LFS = {'git-lfs clean -- %f', 'git-lfs smudge -- %f', 'git-lfs smudge --skip -- %f', 'git-lfs filter-process', 'git-lfs filter-process --skip'}
+children = set()  # the running commands, as functions that stop them
 roots = set()  # repositories read since the start: only their files can be opened
 
 
@@ -70,14 +72,23 @@ def load_key():
 KEY = load_key()
 
 
+def proof(question):
+    """Shows that this server has the key, without giving it away."""
+    return hmac.new(KEY.encode(), question.encode(), hashlib.sha256).hexdigest().encode()
+
+
 def without_filters(root):
     """The environment that turns off the content filters which the repository itself sets. Those of the person's own settings stay."""
-    found = subprocess.run([*GIT, '-C', root, 'config', '--show-scope', '-z', '--get-regexp', r'^filter\..*\.(clean|smudge|process)$'],
+    found = subprocess.run([*GIT, '-C', root, 'config', '--show-scope', '-z', '--get-regexp', r'^(filter\..*\.(clean|smudge|process)|lfs\.extension\..*)$'],
                            stdin=subprocess.DEVNULL, capture_output=True).stdout.decode('utf-8', 'surrogateescape').split('\0')
     names = set()
     for scope, setting in zip(found[::2], found[1::2]):
         key, _, program = setting.partition('\n')
-        if scope not in ('system', 'global', 'command') and program not in LFS:
+        if scope in ('system', 'global', 'command'):
+            continue
+        if key.startswith('lfs.'):  # programs that Git LFS would run
+            names.add('lfs')
+        elif program not in LFS:
             names.add(key[len('filter.'):key.rindex('.')])
     settings = [(f'filter.{name}.{key}', value) for name in sorted(names) for key, value in (('clean', ''), ('smudge', ''), ('process', ''), ('required', 'false'))]
     first = int(os.environ.get('GIT_CONFIG_COUNT') or 0)
@@ -101,6 +112,8 @@ def open_command(path, reveal=False, mac=MAC):
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30  # for a request to arrive
+
     def log_message(self, *args):
         pass
 
@@ -122,12 +135,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        try:
+            self.answer_get()
+        except ValueError:  # an address that cannot be a path
+            self.reply(400, b'Bad request')
+
+    def answer_get(self):
         # The Host check stops a website from reaching this server under its own name.
         if self.headers.get('Host') not in HOSTS:
             return self.reply(403, b'Forbidden')
-        path = self.path.split('?')[0]
+        path, _, question = self.path.partition('?')
         if path == '/api/ping':
-            return self.reply(200, b'RedLine')
+            return self.reply(200, proof(question))
         file = os.path.realpath(os.path.join(APP, path.lstrip('/') or 'index.html'))
         kind = TYPES.get(os.path.splitext(file)[1])
         if not kind or not file.startswith(APP + os.sep) or not os.path.isfile(file):
@@ -149,10 +168,15 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError
             act = {'/api/info': self.info, '/api/git': self.git, '/api/gh': self.gh, '/api/pick': self.pick, '/api/open': self.open}[self.path]
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, RecursionError):
             return self.reply(400, b'Bad request')
+        except OSError:  # it did not arrive in time
+            return
+        self.connection.settimeout(None)
         try:
             act(body)
+        except ValueError:  # text that cannot be a path or an argument
+            self.reply(400, b'Bad request')
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -196,6 +220,7 @@ class Handler(BaseHTTPRequestHandler):
                 child.wait(3)
             except subprocess.TimeoutExpired:
                 send_signal(signal.SIGKILL)
+        children.add(stop)
         timer = threading.Timer(SECONDS, stop)
         timer.start()
         errors = []
@@ -230,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             return code
         finally:
             timer.cancel()
+            children.discard(stop)
             if child.poll() is None:
                 stop()
             child.wait()
@@ -261,39 +287,62 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+class Server6(Server):
+    address_family = socket.AF_INET6
+
+
 def show(address):
-    if '--no-browser' in sys.argv:
-        return
     address = f'{address}/#key={KEY}'
-    if MAC:  # through its input, because every account can see the arguments of a running program
+    if '--no-browser' in sys.argv:
+        print(f'Open {address}', flush=True)
+    elif MAC:  # through its input, because every account can see the arguments of a running program
         subprocess.run(['osascript', '-'], input=f'open location "{address}"', capture_output=True, text=True)
     else:
         webbrowser.open(address)
 
 
+def is_ours():
+    """Whether the server on this port is a RedLine of this account. Another account must not get the key."""
+    question = secrets.token_hex(16)
+    try:
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return hmac.compare_digest(direct.open(f'http://127.0.0.1:{PORT}/api/ping?{question}', timeout=3).read(), proof(question))
+    except (OSError, http.client.HTTPException):
+        return False
+
+
 def main():
     address = f'http://localhost:{PORT}'
+    taken = f'Port {PORT} is used by another program or another account. Close it, or start RedLine on another one: ' \
+            f'REDLINE_PORT=8796 python3 "{os.path.realpath(__file__)}"'
     try:
-        server = Server(('127.0.0.1', PORT), Handler)
+        servers = [Server(('127.0.0.1', PORT), Handler)]
     except OSError:
-        try:
-            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            running = direct.open(f'http://127.0.0.1:{PORT}/api/ping', timeout=3).read() == b'RedLine'
-        except OSError:
-            running = False
-        if not running:
-            sys.exit(f'Port {PORT} is used by another program. Start RedLine on another one: REDLINE_PORT=8796 python3 "{os.path.realpath(__file__)}"')
+        if not is_ours():
+            sys.exit(taken)
         print(f'RedLine is already running at {address}')
-        show(address)
-        return
-    print(f'RedLine is running at {address}\nKeep this window open. Press Control-C to stop.', flush=True)
-    if '--no-browser' in sys.argv:
-        print(f'Open {address}/#key={KEY}', flush=True)
-    show(address)
+        return show(address)
+    try:  # localhost is also ::1, so nobody else may answer there
+        servers.append(Server6(('::1', PORT), Handler))
+    except OSError as error:
+        if error.errno == errno.EADDRINUSE:
+            sys.exit(taken)
+
+    def stop(*_):
+        raise KeyboardInterrupt
+    for number in (signal.SIGTERM, signal.SIGHUP):  # SIGHUP: the Terminal window was closed
+        signal.signal(number, stop)
     try:
-        server.serve_forever()
+        for server in servers[1:]:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        print(f'RedLine is running at {address}\nKeep this window open. Press Control-C to stop.', flush=True)
+        show(address)
+        servers[0].serve_forever()
     except KeyboardInterrupt:
         print('\nRedLine stopped.')
+    finally:
+        for stop_child in list(children):
+            stop_child()
 
 
 if __name__ == '__main__':

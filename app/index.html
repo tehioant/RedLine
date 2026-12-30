@@ -51,6 +51,7 @@
     <section id="changes"><div id="flow" tabindex="-1"></div><div id="spine" data-adv aria-label="Map of the changed files"></div></section>
 
     <section id="graph" hidden>
+      <h1 class="sr">History</h1>
       <div class="tools">
         <select id="g-scope" aria-label="Branches shown"><option value="range">The two compared sides</option><option value="local">Local branches</option><option value="all">Every branch and tag</option></select>
         <input type="search" id="g-text" placeholder="Message" aria-label="Message contains"><input type="search" id="g-author" data-adv placeholder="Author" aria-label="Author"><input type="search" id="g-path" data-adv placeholder="File or folder" aria-label="File or folder path">
@@ -60,6 +61,7 @@
     </section>
 
     <section id="hotspots" hidden>
+      <h1 class="sr">Hotspots</h1>
       <div class="tools"><div id="crumb"></div>
         <select id="h-days" class="days" aria-label="Period"><option value="30">Last 30 days</option><option value="90" selected>Last 90 days</option><option value="365">Last year</option></select>
         <select id="h-area" aria-label="Area shows"><option value="size">Sized by file size</option><option value="churn">Sized by lines changed</option></select>
@@ -82,6 +84,6 @@
 <dialog id="opener"><h2>Open a repository</h2><form id="open-form"><input type="text" id="open-path" placeholder="~/code/my-repo" aria-label="Repository folder" autocomplete="off" spellcheck="false"><button class="btn" type="button" id="browse" hidden>Choose folder</button><button class="btn main">Open</button></form><div class="list" id="recents"></div></dialog>
 <dialog id="keys"><h2>Keyboard shortcuts</h2><dl id="keys-list"></dl></dialog>
 <script src="vendor/highlight.min.js"></script>
-<script src="local.js"></script><script src="git.js"></script><script src="sample.js"></script><script src="base.js"></script><script src="diff.js"></script><script src="review.js"></script><script src="lists.js"></script><script src="history.js"></script><script src="insights.js"></script><script src="app.js"></script>
+<script src="local.js"></script><script src="options.js"></script><script src="git.js"></script><script src="sample.js"></script><script src="base.js"></script><script src="diff.js"></script><script src="review.js"></script><script src="lists.js"></script><script src="history.js"></script><script src="insights.js"></script><script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,5 @@
+app/vendor/
+app/options.js
+app/index.html
+package-lock.json
+*.md
