@@ -8,8 +8,6 @@ const APP = path.join(__dirname, 'app');
 const ORIGIN = 'redline://app'; // an address of its own, because pages opened as files may read other files
 const POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'";
-// An app opened from the Dock doesn't get the search path of the terminal, where Homebrew adds gh and git-lfs.
-if (commands.MAC) process.env.PATH += ':/opt/homebrew/bin:/usr/local/bin';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'redline', privileges: { standard: true, secure: true } }]);
 
@@ -24,6 +22,17 @@ async function serve(request) {
 }
 
 /* ---------- what the page can ask for ---------- */
+// An app opened from the Dock doesn't get the search path of the terminal, which may be the only one with gh and git-lfs.
+async function useTerminalPath() {
+  const { SHELL } = process.env;
+  if (!SHELL) return;
+  const options = { timeout: 5000, killSignal: 'SIGKILL' }; // interactive shells ignore SIGTERM
+  const { stdout, code } = await commands.finish(SHELL, ['-ilc', 'printf "\\n%s" "$PATH"'], options);
+  const found = stdout.split('\n').at(-1); // after anything the shell says when it starts
+  if (code === 0 && found) process.env.PATH = found;
+}
+const pathFound = useTerminalPath(); // the window doesn't wait for it
+
 const isOurs = frame => frame?.origin === ORIGIN;
 
 // Sends the output of a command through a port of its own as it comes. The port closes when the page leaves, and that stops the command.
@@ -33,6 +42,7 @@ async function run({ senderFrame, ports: [port] }, program, request) {
   port.on('close', () => left.abort());
   port.start();
   try {
+    await pathFound;
     for await (const part of commands[program](request, left.signal)) port.postMessage(part);
   } catch (error) {
     port.postMessage(['error', error.message]);
