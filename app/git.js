@@ -7,6 +7,7 @@ const LOG_FORMAT = '--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s';
 
 // External diff drivers, text converters and the fsmonitor hook are off, and git does not look inside submodules, so that reading a
 // repository runs none of its programs. Its content filters can only be turned off per repository: server.py does that.
+// This does not cover git's own connection to a remote: fetching, and a partial clone, whose missing files git gets as it reads.
 // The options before the git command are in options.js.
 const MAX_FILES = 1500; // files of one comparison that are shown
 const DIFF_OPTIONS = [
@@ -74,18 +75,21 @@ function parseNumstat(text) {
 
 // What git diff --raw says of each file: its status, and an id made of the mode and content of both sides.
 // Git leaves the new content out for a file that is only on disk: that one is marked unread.
+const LINK = '120000',
+  SUBMODULE = '160000';
+const contentId = (oldMode, oldHash, newMode, newHash = '') => `${oldMode} ${oldHash} ${newMode} ${newHash}`;
 function parseRaw(text) {
   const tokens = text.split('\0'),
     files = new Map();
   for (let i = 0; i + 1 < tokens.length;) {
     const [oldMode, newMode, oldHash, newHash, code] = tokens[i++].slice(1).split(' ');
     if (code[0] === 'R' || code[0] === 'C') i++;
-    const known = /[^0]/.test(newHash) || !/[^0]/.test(newMode) || newMode === '160000';
+    const known = /[^0]/.test(newHash) || !/[^0]/.test(newMode);
     files.set(tokens[i++], {
       status: code[0],
-      link: newMode === '120000',
+      plain: newMode !== LINK && newMode !== SUBMODULE,
       unread: !known,
-      id: `${oldMode} ${oldHash} ${newMode} ${known ? newHash : ''}`,
+      id: contentId(oldMode, oldHash, newMode, known ? newHash : ''),
     });
   }
   return files;
@@ -247,8 +251,8 @@ function gitRepository(desktop, folder) {
   async function changes(sides) {
     const files = parseRaw(await run(['diff', ...DIFF_OPTIONS, '--raw', '--no-abbrev', '-z', ...sides, '--']));
     const unread = [...files].filter(([, file]) => file.unread),
-      hashes = await contentOf(unread.filter(([, file]) => !file.link).map(([path]) => path));
-    // For a link, hash-object would read the file it points to. A patch names the content of the link itself.
+      hashes = await contentOf(unread.filter(([, file]) => file.plain).map(([path]) => path));
+    // hash-object would read the file a link points to, and cannot read a submodule. A patch names the content of both.
     await Promise.all(
       unread.map(async ([path, file]) => {
         file.id +=
@@ -258,7 +262,7 @@ function gitRepository(desktop, folder) {
     );
     return files;
   }
-  const contentInPatch = text => /^index [0-9a-f]+\.\.([0-9a-f]+)/m.exec(text)?.[1] ?? '';
+  const contentInPatch = text => [...text.matchAll(/^index [0-9a-f]+\.\.([0-9a-f]+)/gm)].at(-1)?.[1] ?? ''; // the last part holds the new side
 
   async function changedFiles(from, to) {
     const sides = to ? [from, to] : [from];
@@ -281,40 +285,25 @@ function gitRepository(desktop, folder) {
     return (await changedFiles(EMPTY_TREE, extra.hash)).map(file => ({ ...file, sides: [EMPTY_TREE, extra.hash] }));
   }
 
-  const newFileId = hash => `000000 ${'0'.repeat(40)} 100644 ${hash}`; // what parseRaw() gives once the file is committed
-  const untrackedPaths = async () =>
-    (await run(['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
+  // The files that git does not track. git diff tells how they look once they are added, for the first of them:
+  // that is a command for each file, so the rest is taken for plain files.
   async function untrackedFiles() {
-    const paths = await untrackedPaths(),
-      hashes = await contentOf(paths.slice(0, MAX_FILES));
+    const paths = (await run(['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
+    const newFile = (path, ...options) =>
+      run(['diff', ...DIFF_OPTIONS, '--no-index', ...options, '--', '/dev/null', `./${path}`], { ok: [0, 1] });
+    const looks = await Promise.all(
+      paths.map((path, i) => (i < 300 && !isNested(path) ? newFile(path, '--raw', '--numstat', '-z') : '')),
+    );
+    const modes = looks.map(look => /^:0+ (\d+)/.exec(look)?.[1] ?? '100644');
+    const hashes = await contentOf(paths.filter((_, i) => i < MAX_FILES && modes[i] !== LINK));
     return Promise.all(
-      paths.map(async (path, index) => {
-        if (isNested(path))
-          return {
-            add: 0,
-            del: 0,
-            binary: false,
-            path: path.slice(0, -1),
-            old: path.slice(0, -1),
-            status: '?',
-            id: '',
-            nested: true,
-          };
-        const counted =
-          index < 100 &&
-          parseNumstat(
-            await run(['diff', '--no-index', '--numstat', '-z', '--', '/dev/null', path], { ok: [0, 1] }),
-          )[0];
-        return {
-          add: 0,
-          del: 0,
-          binary: false,
-          ...counted,
-          path,
-          old: path,
-          status: '?',
-          id: newFileId(hashes.get(path) || ''),
-        };
+      paths.map(async (path, i) => {
+        const nested = isNested(path),
+          name = nested ? path.slice(0, -1) : path;
+        const hash = modes[i] === LINK ? contentInPatch(await newFile(path, '--full-index')) : hashes.get(path);
+        const [counted] = parseNumstat(looks[i]);
+        const id = nested ? '' : contentId('000000', '0'.repeat(40), modes[i], hash);
+        return { add: 0, del: 0, binary: false, ...counted, path: name, old: name, status: '?', id, nested };
       }),
     );
   }
@@ -334,7 +323,7 @@ function gitRepository(desktop, folder) {
       const [branch, remoteHead, status, first] = await Promise.all([
         tryRun(['symbolic-ref', '-q', '--short', 'HEAD']),
         tryRun(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']),
-        run(['status', '--porcelain', '-z', '--ignore-submodules=dirty']),
+        run(['status', '--porcelain', '-z', '--untracked-files=normal', '--ignore-submodules=dirty']),
         tryRun(['rev-parse', '--verify', '--quiet', 'HEAD']),
       ]);
       return {
@@ -351,9 +340,7 @@ function gitRepository(desktop, folder) {
       if (head === WORKTREE)
         parts.push(
           changes(['HEAD']).then(files => JSON.stringify([...files].map(([path, { id }]) => [path, id]))),
-          untrackedPaths().then(async paths =>
-            JSON.stringify([paths, [...(await contentOf(paths.slice(0, MAX_FILES)))]]),
-          ),
+          untrackedFiles().then(files => JSON.stringify(files.map(({ path, id }) => [path, id]))),
         );
       return (await Promise.all(parts)).join('\n');
     },
@@ -530,9 +517,10 @@ function gitRepository(desktop, folder) {
 
     async patch(file, range, { context, ignoreSpace }) {
       const options = [...DIFF_OPTIONS, `-U${context}`, ...(ignoreSpace ? ['-w'] : [])];
+      if ('AD'.includes(file.status)) options.push('--no-renames'); // it was no rename among all files, so not here either
       if (file.nested) return '';
       if (file.status === '?')
-        return run(['diff', ...options, '--no-index', '--', '/dev/null', file.path], { ok: [0, 1] });
+        return run(['diff', ...options, '--no-index', '--', '/dev/null', `./${file.path}`], { ok: [0, 1] });
       const sides = file.sides || (range.to ? [range.from, range.to] : [range.from]);
       return run(['diff', ...options, ...sides, '--', ...new Set([file.old, file.path])]);
     },
@@ -610,6 +598,15 @@ function gitRepository(desktop, folder) {
     },
 
     // Updates the remote-tracking branches of every remote, and removes those whose branch was deleted there.
-    fetch: () => run(['fetch', '--all', '--prune', '--no-recurse-submodules'], { timeout: 180000 }),
+    // A mirror writes to the local branches themselves, so fetching it could remove work.
+    async fetch() {
+      const targets = (await tryRun(FETCH_TARGETS)).split('\n').map(line => /^remote\.(.+)\.fetch .*:(.+)$/.exec(line));
+      const mirror = targets.find(target => target && !target[2].startsWith('refs/remotes/'));
+      if (mirror)
+        throw new Error(
+          `Fetching “${mirror[1]}” would overwrite your own branches, tags or notes. Run git fetch in Terminal instead.`,
+        );
+      return run(FETCH, { timeout: 180000 });
+    },
   };
 }

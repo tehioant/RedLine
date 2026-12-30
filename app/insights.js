@@ -5,7 +5,7 @@ let zoom = '',
   measure = 'commits';
 
 // Reading takes a while. What comes back counts only if the repository was not switched or read again, and the same side and period are still chosen.
-function isCurrent() {
+function watchChoice() {
   const { refs } = app,
     { head } = state,
     days = $('h-days').value;
@@ -13,7 +13,7 @@ function isCurrent() {
 }
 async function loadStats(days, target) {
   const key = `${state.head}|${days}`,
-    isWanted = isCurrent();
+    isWanted = watchChoice();
   if (app.stats?.key === key) return;
   target.textContent = 'Reading the history';
   const list = await app.repo.stats(days, state.head, length => {
@@ -113,7 +113,7 @@ const HEAT = [14, 28, 42, 74, 88, 100]; // the step in the middle keeps every la
 
 async function loadHotspots() {
   const run = ++hotRun,
-    isWanted = isCurrent();
+    isWanted = watchChoice();
   await loadStats($('h-days').value, $('tree'));
   if (isWanted() && app.tree?.head !== state.head) {
     const tree = { head: state.head, files: await app.repo.tree(state.head) };

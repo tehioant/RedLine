@@ -246,6 +246,7 @@ function sampleRepository() {
     }
     return seen;
   };
+  const between = (known, own) => commits.filter(c => own.has(c.hash) && !known.has(c.hash));
   const resolve = async rev => {
     const hit =
       refs.find(ref => ref.name === rev)?.hash ||
@@ -265,7 +266,7 @@ function sampleRepository() {
       const to = await resolve(commit || head),
         known = commit ? new Set(ancestors(byHash(to).parents)) : ancestors([await resolve(base)]);
       const own = ancestors([to]),
-        list = commits.filter(c => own.has(c.hash) && !known.has(c.hash));
+        list = between(known, own);
       const paths = [...new Set(list.flatMap(c => c.paths))].sort();
       return {
         from: '',
@@ -280,7 +281,7 @@ function sampleRepository() {
     async commits({ base, head }) {
       const known = ancestors([await resolve(base)]),
         own = ancestors([await resolve(head)]);
-      return commits.filter(c => own.has(c.hash) && !known.has(c.hash));
+      return between(known, own);
     },
     patch: async f => patches[f.path],
     async log({ scope, base, head, text, author, path }) {

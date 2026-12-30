@@ -129,3 +129,26 @@ test('the commits list gets new commits while one commit is open', async () => {
   assert.match(await page.locator('#list-commits').innerText(), /third[\s\S]*second/);
   assert.equal(await page.locator('#flow h1').innerText(), 'second');
 });
+
+test('an added file shows its text when it resembles a file that was renamed', async () => {
+  const repo = repository('lookalike');
+  repo.write('lib/index', lines(30));
+  repo.commit('first');
+  repo.git('checkout', '-qb', 'work');
+  repo.git('mv', 'lib/index', 'moved');
+  fs.rmSync(path.join(repo.root, 'lib'), { recursive: true, force: true });
+  repo.write('lib', lines(30).replace('line 3\n', 'edited\n'));
+  repo.commit('move');
+  const page = await redline.open(repo.root, { head: 'work' });
+  assert.equal((await read(page, 'lib')).length, 30);
+});
+
+test('a new file is noticed when git status is set to leave such files out', async () => {
+  const repo = repository('hidden-new');
+  repo.write('a', '1\n');
+  repo.commit('first');
+  repo.git('config', 'status.showUntrackedFiles', 'no');
+  repo.write('new', '1\n');
+  const page = await redline.open(repo.root);
+  assert.equal(await page.evaluate(async () => (await app.repo.open()).dirty), true);
+});

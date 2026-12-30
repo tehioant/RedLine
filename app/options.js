@@ -1,4 +1,5 @@
-// What every git command starts with. server.py reads this list too, so it has to stay valid JSON.
+// server.py reads these lists too, so they have to stay valid JSON.
+// What every git command starts with.
 const GIT_OPTIONS = [
   "--no-pager",
   "--no-optional-locks",
@@ -9,3 +10,6 @@ const GIT_OPTIONS = [
   "-c", "color.ui=false",
   "-c", "diff.suppressBlankEmpty=false"
 ];
+// Updates every remote. FETCH_TARGETS asks where the remotes write to.
+const FETCH = ["fetch", "--all", "--prune", "--no-prune-tags", "--no-recurse-submodules"];
+const FETCH_TARGETS = ["config", "--get-regexp", "^remote\\..*\\.fetch$"];

@@ -156,3 +156,64 @@ test('Fetch updates every remote, drops deleted branches and keeps local ones', 
   );
   assert.doesNotMatch(await page.locator('#toast').innerText(), /up to date/);
 });
+
+test('marks and the notice follow submodules, links and scripts that git does not track', async () => {
+  const lib = repository('lib'),
+    repo = repository('holder');
+  lib.write('a', '1\n');
+  lib.commit('one');
+  const old = lib.git('rev-parse', 'HEAD');
+  lib.write('a', '2\n');
+  const next = lib.commit('two');
+  lib.write('a', '3\n');
+  lib.commit('three');
+  repo.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib.root, 'lib');
+  const sub = path.join(repo.root, 'lib');
+  repo.git('-C', sub, 'checkout', '-q', old);
+  repo.commit('first');
+  repo.git('branch', 'base');
+  repo.git('-C', sub, 'checkout', '-q', next);
+  repo.write('one', 'same\n');
+  repo.write('two', 'same\n');
+  repo.write('run.sh', '#!/bin/sh\n');
+  repo.write('-', 'dash\n');
+  fs.chmodSync(path.join(repo.root, 'run.sh'), 0o755);
+  fs.symlinkSync('one', path.join(repo.root, 'link'));
+  const page = await redline.open(repo.root, { base: 'base' });
+  assert.deepEqual(await page.evaluate(() => [entries.get('-').file.add, entries.get('link').file.add]), [1, 1]);
+  await mark(page, 'lib', 'link', 'run.sh', '-');
+  assert.equal(await noticed(page), false);
+  repo.git('-C', sub, 'checkout', '-q', 'main');
+  assert.equal(await noticed(page), true, 'the submodule moved');
+  await refresh(page);
+  assert.deepEqual(await viewed(page), ['-', 'link', 'run.sh']);
+  fs.rmSync(path.join(repo.root, 'link'));
+  fs.symlinkSync('two', path.join(repo.root, 'link'));
+  assert.equal(await noticed(page), true, 'the link leads to another file with the same text');
+  await refresh(page);
+  assert.deepEqual(await viewed(page), ['-', 'run.sh']);
+  await mark(page, 'link');
+  repo.commit('add them');
+  await refresh(page);
+  assert.deepEqual(await viewed(page), ['-', 'link', 'run.sh']);
+});
+
+test('Fetch never removes local branches or tags', async () => {
+  const origin = repository('mirror-origin'),
+    repo = repository('mirror');
+  origin.write('a', '1\n');
+  origin.commit('first');
+  repo.git('remote', 'add', 'origin', origin.root);
+  repo.git('fetch', '-q');
+  repo.git('checkout', '-q', '-B', 'main', 'origin/main');
+  repo.git('tag', 'mine');
+  repo.git('config', 'fetch.pruneTags', 'true');
+  const page = await redline.open(repo.root, { head: 'main' });
+  await page.evaluate(() => fetchRemote());
+  assert.equal(repo.git('tag'), 'mine');
+  repo.git('remote', 'add', '--mirror=fetch', 'copy', origin.root);
+  repo.git('branch', 'keep');
+  await page.evaluate(() => busy(fetchRemote));
+  assert.match(repo.git('branch'), /keep/);
+  assert.match(await page.locator('#toast').innerText(), /“copy” would overwrite/);
+});
