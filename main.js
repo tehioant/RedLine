@@ -1,4 +1,4 @@
-// RedLine as a desktop app: a window with the page, and the programs that it may ask for. Nothing listens on the network.
+// RedLine: a window with the page, and the programs that it may ask for. Nothing listens on the network.
 const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -110,7 +110,7 @@ async function start() {
   const allowed = 'clipboard-sanitized-write'; // to copy the path of a file
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(permission === allowed));
   session.defaultSession.setPermissionCheckHandler((contents, permission) => permission === allowed);
-  if (commands.MAC) app.dock.setIcon(path.join(__dirname, 'icon.png'));
+  if (commands.MAC && !app.isPackaged) app.dock.setIcon(path.join(__dirname, 'icon.png')); // RedLine.app has its own
   const window = new BrowserWindow({
     name: 'main', // its size and place are kept under this name
     windowStatePersistence: true,

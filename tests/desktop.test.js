@@ -3,21 +3,20 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'),
   path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
-const { _electron } = require('playwright');
 const { FETCH } = require('../app/options.js');
-const { env, home, isRunning, lines, repository, script, settled, slowRepository, until } = require('./helpers.js');
+const {
+  env,
+  home,
+  isRunning,
+  lines,
+  repository,
+  script,
+  settled,
+  slowRepository,
+  until,
+  startApp,
+} = require('./helpers.js');
 
-// Starts the app with settings of its own, and gives it with its window.
-async function startDesktop(name, more = {}) {
-  const args = [path.join(__dirname, '..'), `--user-data-dir=${path.join(home, name)}`];
-  if (process.getuid() === 0) args.push('--no-sandbox'); // Chromium has no sandbox for root, as in a container
-  const redline = await _electron.launch({ args, env: { ...env, ...more } }),
-    page = await redline.firstWindow();
-  page.setDefaultTimeout(5000);
-  await page.waitForURL('redline://**');
-  await page.waitForFunction(() => app.desktop && !jobs);
-  return { redline, page };
-}
 // What a command says until it ends.
 const run = (page, program, args) =>
   page.evaluate(
@@ -45,7 +44,7 @@ const beginFetch = (page, root) =>
 
 let redline, page;
 before(async () => {
-  ({ redline, page } = await startDesktop('desktop'));
+  ({ redline, page } = await startApp());
 });
 after(() => redline.close());
 
@@ -58,7 +57,7 @@ test('the app reads a repository and opens it again the next time', async () => 
   await settled(page);
   await page.locator('.file[data-path="a.txt"] .body', { hasText: 'edited' }).waitFor();
   await redline.close();
-  ({ redline, page } = await startDesktop('desktop'));
+  ({ redline, page } = await startApp());
   await settled(page);
   assert.equal(await page.evaluate(() => app.repo.root), root);
 });
@@ -117,11 +116,11 @@ test('the menu opens a repository chosen in the folder picker', async () => {
 
 test('the window keeps its size', async () => {
   const size = ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize();
-  let other = await startDesktop('desktop-size');
+  let other = await startApp({ profile: 'size' });
   await other.redline.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700));
   await wait(1000); // Electron takes note of the size after a moment
   await other.redline.close();
-  other = await startDesktop('desktop-size');
+  other = await startApp({ profile: 'size' });
   assert.deepEqual(await other.redline.evaluate(size), [900, 700]);
   await other.redline.close();
 });
@@ -144,14 +143,14 @@ test('programs are found where the terminal finds them', async () => {
   const shell = script('shell', `echo Welcome; PATH="${home}/tools:$PATH"; eval "$2"`);
   fs.mkdirSync(path.join(home, 'tools'));
   script('tools/gh', 'echo "[]"');
-  const other = await startDesktop('desktop-path', { SHELL: shell });
+  const other = await startApp({ profile: 'path', SHELL: shell });
   const pulls = ['pr', 'list', '-R', 'github.com/a/b', '--state', 'open', '--limit', '1', '--json', 'url'];
   assert.deepEqual(await run(other.page, 'gh', pulls), { out: '[]\n', err: '', code: 0 });
   await other.redline.close();
 });
 
 test('git stops when the app quits', async () => {
-  const other = await startDesktop('desktop-quit'),
+  const other = await startApp({ profile: 'quit' }),
     { root, started } = slowRepository('desktop-quit-repo');
   await beginFetch(other.page, root);
   const number = await started();
