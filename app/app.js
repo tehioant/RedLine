@@ -50,6 +50,7 @@ async function refresh() {
   const refs = await app.repo.refs();
   forgetLists();
   Object.assign(app, { refs, stats: null, tree: null });
+  if (state.commit) app.whole = await app.repo.commits(state).catch(() => app.whole); // compare() reads only the open commit
   renderList();
   await compare();
   await VIEWS[state.view]();

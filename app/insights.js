@@ -1,12 +1,17 @@
 // The Hotspots and Activity views, which read the same history.
 let zoom = '', hotRun = 0, actRun = 0, measure = 'commits';
 
+// Reading takes a while. What comes back counts only if the repository was not switched or read again, and the same side and period are still chosen.
+function isCurrent() {
+  const { refs } = app, { head } = state, days = $('h-days').value;
+  return () => refs === app.refs && head === state.head && days === $('h-days').value;
+}
 async function loadStats(days, target) {
-  const key = `${state.head}|${days}`;
+  const key = `${state.head}|${days}`, isWanted = isCurrent();
   if (app.stats?.key === key) return;
   target.textContent = 'Reading the history';
-  const list = await app.repo.stats(days, state.head, length => { if (app.stats?.key !== key) target.textContent = `Reading the history: ${(length / 1e6).toFixed(1)} MB so far`; });
-  app.stats = { key, days: +days, list };
+  const list = await app.repo.stats(days, state.head, length => { if (isWanted() && app.stats?.key !== key) target.textContent = `Reading the history: ${(length / 1e6).toFixed(1)} MB so far`; });
+  if (isWanted()) app.stats = { key, days: +days, list };
 }
 function pathTotals() {
   const { stats } = app;
@@ -66,9 +71,12 @@ const place = c => `left:${(c.x - c.w / 2).toFixed(1)}px;top:${(c.y - c.h / 2).t
 const HEAT = [14, 28, 42, 74, 88, 100]; // the step in the middle keeps every label readable
 
 async function loadHotspots() {
-  const run = ++hotRun;
+  const run = ++hotRun, isWanted = isCurrent();
   await loadStats($('h-days').value, $('tree'));
-  if (app.tree?.head !== state.head) app.tree = { head: state.head, files: await app.repo.tree(state.head) };
+  if (isWanted() && app.tree?.head !== state.head) {
+    const tree = { head: state.head, files: await app.repo.tree(state.head) };
+    if (isWanted()) app.tree = tree;
+  }
   if (run === hotRun) renderHotspots(true);
 }
 const shownFile = path => (!zoom || path.startsWith(`${zoom}/`)) && !($('h-noise').checked && NOISE.test(path));

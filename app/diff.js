@@ -82,7 +82,7 @@ function diffTable(hunks, { split, all }) {
     const rows = split ? hunk.pairs.map(splitRow) : hunk.lines.map(unifiedRow);
     html += rows.slice(0, budget).join('');
     budget -= rows.length;
-    reached = hunk.newStart + hunk.lines.filter(line => line.new).length;
+    reached = Math.max(1, hunk.newStart) + hunk.lines.filter(line => line.new).length;
   }
   return `<table class="code">${split ? '<colgroup><col class="n"><col><col class="n"><col></colgroup>' : ''}<tbody>${html}</tbody></table>${budget < 0 ? '<p>This file is long, so only its start is shown. <button class="btn" data-act="all">Show every line</button></p>' : ''}`;
 }

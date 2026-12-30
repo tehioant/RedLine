@@ -159,7 +159,7 @@ async function loadEntry(entry, force = false) {
     const text = await app.repo.patch(file, range, { context, ignoreSpace });
     if (range !== app.range) return;
     if (context !== entry.context || ignoreSpace !== skipsSpaces()) return await loadEntry(entry, true); // changed meanwhile
-    entry.hunks = parsePatch(text);
+    entry.hunks = parsePatch(text, file.status);
     for (const hunk of entry.hunks) prepareHunk(hunk, file.path);
     paintEntry(entry);
     const target = entries.get(state.file); // a file above it that loads after a jump pushes it away
