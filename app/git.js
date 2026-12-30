@@ -6,9 +6,9 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const LOG_FORMAT = '--format=%H%x1f%P%x1f%an%x1f%ct%x1f%s';
 
 // External diff drivers, text converters and the fsmonitor hook are off so that opening a repository runs none of its programs.
-const GIT_OPTIONS = ['--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'log.showSignature=false', '-c', 'color.ui=false'];
+const GIT_OPTIONS = ['--no-pager', '--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'log.showSignature=false', '-c', 'color.ui=false', '-c', 'diff.suppressBlankEmpty=false'];
 const MAX_FILES = 1500; // files of one comparison that are shown
-const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '-M'];
+const DIFF_OPTIONS = ['--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '-M'];
 
 function limiter(max) {
   let running = 0;
@@ -54,10 +54,16 @@ function parseRaw(text) {
   return files;
 }
 
-function parsePatch(text) {
-  const hunks = [];
-  let hunk, oldLine, newLine;
+// Asking for a file that was replaced by a folder of the same name, or the reverse, also gives the files inside that folder.
+// This is the header line that only the file itself has.
+const OWN_HEADER = { D: 'deleted file mode ', A: 'new file mode ', R: 'rename from ' };
+function parsePatch(text, status) {
+  const hunks = [], own = OWN_HEADER[status];
+  let hunk, oldLine, newLine, wanted = !own;
   for (const line of text.split('\n')) {
+    if (line.startsWith('diff --git ')) { hunk = null; wanted = !own; continue; } // a file that changes type has two parts
+    if (!hunk && own && line.startsWith(own)) wanted = true;
+    if (!wanted) continue;
     const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
     if (match) { hunk = { newStart: +match[2], section: match[3].trim(), lines: [] }; hunks.push(hunk); oldLine = +match[1]; newLine = +match[2]; continue; }
     if (!hunk || !line) continue;
@@ -263,6 +269,9 @@ function gitRepository(desktop, folder) {
       const [behind, ahead] = counts.trim().split(/\s+/).map(Number);
       return { from, to: working ? null : headHash, key: working ? `${headHash}+` : headHash, commits, files, ahead, behind };
     },
+
+    // The commits of a comparison, newest first.
+    commits: async ({ base, head }) => commitsBetween(...await Promise.all([resolve(base), resolve(head === WORKTREE ? 'HEAD' : head)])),
 
     patch(file, range, { context, ignoreSpace }) {
       const options = [...DIFF_OPTIONS, `-U${context}`, ...(ignoreSpace ? ['-w'] : [])];

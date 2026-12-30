@@ -177,6 +177,10 @@ function sampleRepository() {
       const paths = [...new Set(list.flatMap(c => c.paths))].sort();
       return { from: '', to, key: to, commits: list, files: paths.map(file), ahead: list.length, behind: commits.filter(c => known.has(c.hash) && !own.has(c.hash)).length };
     },
+    async commits({ base, head }) {
+      const known = ancestors([await resolve(base)]), own = ancestors([await resolve(head)]);
+      return commits.filter(c => own.has(c.hash) && !known.has(c.hash));
+    },
     patch: async f => patches[f.path],
     async log({ scope, base, head, text, author, path }) {
       const own = scope === 'range' ? ancestors([await resolve(base), await resolve(head)]) : new Set(commits.map(c => c.hash));
