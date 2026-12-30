@@ -16,4 +16,4 @@ The page loads nothing from the internet. The network is used for three things: 
 
 ## Tests
 
-`npm install`, `npx playwright install chromium`, then `npm test`. They need Node 22+, Python 3.9+ and git, and only touch repositories they make in a temporary folder.
+`npm install`, `npx playwright install chromium`, then `npm test`. They need Node 22+, Python 3.9+ and git, and only touch repositories they make in a temporary folder. `npm run format` lays out the code.
