@@ -24,15 +24,21 @@ function spawn(program, args) {
   return { stdout: { on: on('out') }, stderr: { on: on('err') }, on: on(''), kill: async () => port.close() };
 }
 
+// The page only uses exec for the folder picker, which is osascript there: it ends with error -128 when cancelled.
+async function exec() {
+  const folder = await ask('pick');
+  return folder ? { stdout: folder, stderr: '', code: 0 } : { stdout: '', stderr: '-128', code: 1 };
+}
+
 const desktop = {
-  childProcess: { spawn, exec: () => ask('pick') }, // exec is only used for the folder picker
+  childProcess: { spawn, exec },
   shell: {
     openPath: path => ask('open', { path }),
     showItemInFolder: path => ask('open', { path, reveal: true }),
   },
   os: { homedir: async () => (await ask('info')).home, platform: async () => (await ask('info')).platform },
-  app: { dock: { setIcon: async () => {} } },
-  window: { setOptions: async () => ({ applied: 'never' }) },
+  app: { dock: { setIcon: async () => {} } }, // main.js sets the icon and the window
+  window: { setOptions: async () => ({ applied: 'now' }) },
   permissions: { state: async () => 'granted', manage: async () => {} },
 };
 contextBridge.exposeInMainWorld('claude', { use: async name => (name === 'desktop' ? desktop : null) });
